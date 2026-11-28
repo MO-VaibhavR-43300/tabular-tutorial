@@ -1,0 +1,12 @@
+TabPFN from scratch: a hands-on tutorial
+
+This project is an independent educational reimplementation of ideas from:
+
+  Hollmann, N., Müller, S., Purucker, L., Krishnakumar, A., Körfer, M., Hoo, S. B.,
+  Schirrmeister, R. T. & Hutter, F. Accurate predictions on small data with a tabular
+  foundation model. Nature 637, 319–326 (2025). https://doi.org/10.1038/s41586-024-08328-6
+
+It is developed and tested against TabPFN (https://github.com/PriorLabs/TabPFN),
+Copyright (c) Prior Labs GmbH, licensed under the Apache License 2.0. No TabPFN source
+files or model weights are included in this repository; they are downloaded separately
+by the user. This project is not affiliated with or endorsed by Prior Labs.

@@ -1,0 +1,5 @@
+.venv/
+weights/*.ckpt
+weights/*.pt
+external/
+__pycache__/

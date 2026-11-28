@@ -1,0 +1,689 @@
+<title>TabPFN Visual Guide</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap">
+<style>
+/* Layout: a lab notebook — sticky chapter rail on the left, one reading column, each chapter = prose + one live instrument */
+:root{
+  --bg:#F3F4F6; --surface:#FFFFFF; --ink:#18202C; --muted:#586274; --line:#D8DCE3; --soft:#E9ECF1;
+  --train:#2B59C3; --test:#C2621A; --c0:#0E8A8C; --c1:#CF4459; --c2:#7F5CC4; --good:#2E8B57;
+  --f-display:"Space Grotesk",ui-sans-serif,system-ui,sans-serif;
+  --f-body:"IBM Plex Sans",ui-sans-serif,system-ui,sans-serif;
+  --f-mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#11151C; --surface:#19202A; --ink:#E5E9EF; --muted:#9AA4B4; --line:#2B3441; --soft:#212936;
+  --train:#7C9DF2; --test:#F0A061; --c0:#45C2C4; --c1:#F27D8E; --c2:#B79CF2; --good:#5DC28A; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#11151C; --surface:#19202A; --ink:#E5E9EF; --muted:#9AA4B4; --line:#2B3441; --soft:#212936;
+  --train:#7C9DF2; --test:#F0A061; --c0:#45C2C4; --c1:#F27D8E; --c2:#B79CF2; --good:#5DC28A; color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font-family:var(--f-body);font-size:16px;line-height:1.6}
+.wrap{max-width:1180px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:32px 80px;display:grid;grid-template-columns:220px minmax(0,1fr);gap:48px}
+nav.rail{position:sticky;top:calc(env(safe-area-inset-top,0px) + 24px);align-self:start;font-size:14px}
+nav.rail .brand{font-family:var(--f-display);font-weight:700;font-size:18px;margin-bottom:16px}
+nav.rail ol{list-style:none;padding:0;margin:0;display:grid;gap:2px;counter-reset:ch -1}
+nav.rail li{counter-increment:ch}
+nav.rail a{display:flex;gap:10px;padding:6px 8px;border-radius:6px;color:var(--muted);text-decoration:none}
+nav.rail a::before{content:counter(ch);font-family:var(--f-mono);font-size:12px;width:18px;color:var(--muted);padding-top:2px}
+nav.rail a:hover,nav.rail a.on{background:var(--soft);color:var(--ink)}
+main{min-width:0;display:grid;gap:72px}
+header.hero h1{font-family:var(--f-display);font-size:clamp(34px,5vw,54px);line-height:1.05;margin:0 0 16px;text-wrap:balance;letter-spacing:-.01em}
+header.hero p{max-width:66ch;color:var(--muted);margin:0 0 12px}
+.eq{font-family:var(--f-mono);font-size:14px;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 14px;overflow-x:auto;white-space:pre;max-width:100%}
+section h2{font-family:var(--f-display);font-size:28px;margin:0 0 6px;text-wrap:balance;display:flex;gap:12px;align-items:baseline}
+section h2 .num{font-family:var(--f-mono);font-size:14px;color:var(--muted);font-weight:400}
+section .lede{color:var(--muted);max-width:68ch;margin:0 0 20px}
+section p{max-width:68ch}
+.inst{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:18px;display:grid;gap:14px;min-width:0}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px}
+.split>*{min-width:0}
+button,.btn{font:500 14px var(--f-body);color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:7px;padding:7px 12px;cursor:pointer}
+button:hover{border-color:var(--muted)}
+button.primary{background:var(--train);color:var(--surface);border-color:var(--train)}
+button[aria-pressed="true"]{background:var(--ink);color:var(--surface);border-color:var(--ink)}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--train);outline-offset:2px}
+label.knob{display:grid;grid-template-columns:120px minmax(0,1fr) 52px;gap:10px;align-items:center;font-size:14px;color:var(--muted)}
+label.knob output{font-family:var(--f-mono);font-size:13px;color:var(--ink);text-align:right}
+input[type=range]{width:100%;accent-color:var(--train)}
+.cap{font-size:13px;color:var(--muted)}
+.mono{font-family:var(--f-mono);font-size:13px}
+.tag{display:inline-block;font:500 11px var(--f-mono);letter-spacing:.06em;text-transform:uppercase;padding:2px 7px;border-radius:4px;background:var(--soft);color:var(--muted)}
+.tag.train{color:var(--train)} .tag.test{color:var(--test)}
+svg text{fill:var(--ink);font-family:var(--f-body)}
+svg .mut{fill:var(--muted)}
+canvas{width:100%;display:block;border-radius:8px;background:var(--bg)}
+.note{border-left:3px solid var(--line);padding:2px 0 2px 12px;color:var(--muted);font-size:14px;max-width:68ch}
+.scroll{overflow-x:auto;max-width:100%}
+table{border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums;min-width:560px}
+th,td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:right}
+th:first-child,td:first-child{text-align:left}
+th{font-weight:600;color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.05em}
+td.best{color:var(--good);font-weight:600}
+/* pipeline */
+.pipe{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
+.stage{text-align:left;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;display:grid;gap:4px;font-size:13px;min-height:84px;position:relative}
+.stage b{font-family:var(--f-display);font-size:15px}
+.stage .who{font:500 10px var(--f-mono);text-transform:uppercase;letter-spacing:.07em;color:var(--muted)}
+.stage[aria-pressed="true"]{background:var(--surface);border-color:var(--ink);color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
+.stage.offline{border-style:dashed}
+.detail{background:var(--bg);border-radius:8px;padding:14px 16px;min-height:120px}
+.detail h4{margin:0 0 6px;font-family:var(--f-display);font-size:17px}
+.detail p{margin:0 0 8px;font-size:15px}
+/* token grid */
+.tg{display:grid;gap:4px;font:12px var(--f-mono)}
+.tok{aspect-ratio:1.6;border-radius:5px;border:1px solid var(--line);background:var(--bg);display:grid;place-items:center;color:var(--muted);cursor:pointer;transition:background .15s,opacity .15s;min-width:0}
+.tok.train{border-color:var(--train)} .tok.test{border-color:var(--test)}
+.tok.q{background:var(--ink);color:var(--surface);border-color:var(--ink)}
+.tok.k{background:color-mix(in srgb,var(--train) 28%,var(--surface))}
+.tok.dim{opacity:.28}
+.rh{font:11px var(--f-mono);color:var(--muted);display:grid;place-items:center end;padding-right:4px}
+/* block stepper */
+.steps{display:flex;flex-wrap:wrap;gap:6px}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:var(--muted)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px}
+.loop{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.lstep{border:1px solid var(--line);border-radius:8px;padding:10px;font-size:13px;background:var(--bg);min-width:0}
+.lstep b{display:block;font-family:var(--f-display);font-size:14px;margin-bottom:2px}
+.lstep.on{border-color:var(--train);box-shadow:0 0 0 1px var(--train);background:var(--surface)}
+.ens{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:6px}
+.est{border:1px solid var(--line);border-radius:8px;padding:8px;font:11px/1.4 var(--f-mono);background:var(--bg);min-width:0;overflow:hidden}
+.est b{font-family:var(--f-display);font-size:13px;display:block}
+.est .bar{height:6px;border-radius:3px;background:var(--soft);margin-top:6px;overflow:hidden}
+.est .bar span{display:block;height:100%;background:var(--c1)}
+.files{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px}
+.file{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px;font-size:14px}
+.file code{font-family:var(--f-mono);font-size:12.5px;color:var(--train);word-break:break-all}
+@media (max-width:900px){
+  .wrap{grid-template-columns:minmax(0,1fr);gap:24px}
+  nav.rail{position:static}
+  nav.rail ol{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+  .split{grid-template-columns:minmax(0,1fr)}
+  .loop{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ens{grid-template-columns:repeat(4,minmax(0,1fr))}
+  label.knob{grid-template-columns:96px minmax(0,1fr) 46px}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+
+<div class="wrap">
+<nav class="rail" aria-label="Chapters">
+  <div class="brand">TabPFN, visually</div>
+  <ol id="toc">
+    <li><a href="#pipeline">The whole pipeline</a></li>
+    <li><a href="#prior">The prior</a></li>
+    <li><a href="#tokens">Table → tokens</a></li>
+    <li><a href="#block">One block</a></li>
+    <li><a href="#inside">Inside the real model</a></li>
+    <li><a href="#params">Where the 7.2M weights go</a></li>
+    <li><a href="#training">Pretraining</a></li>
+    <li><a href="#ensemble">Prediction ensemble</a></li>
+    <li><a href="#regression">Regression</a></li>
+    <li><a href="#map">Map to the code</a></li>
+  </ol>
+</nav>
+
+<main>
+<header class="hero">
+  <span class="tag">Companion to the Tabular-Tutorial repo</span>
+  <h1>How TabPFN learns to predict from a table it has never seen</h1>
+  <p>TabPFN (Hollmann et al., Nature 2025) is a transformer that was trained only on made-up tables. At prediction time, the whole training set is fed in as input, and the model outputs predictions for the test rows in one forward pass. There are no gradient steps on your data.</p>
+  <p>Each chapter below pairs one idea with something you can play with. Charts marked <span class="tag">real</span> come from the released v2 weights loaded into our from-scratch model, or from the runs in lessons 03 to 05.</p>
+  <div class="eq">p(y_test | x_test, D_train)  ≈  q_θ(y_test | x_test, D_train)      one forward pass of the transformer
+θ* = argmin  E_{D ~ prior} [ −log q_θ(y_test | x_test, D_train) ]          learned once, on ~130M synthetic tables</div>
+</header>
+
+<!-- 0 PIPELINE -->
+<section id="pipeline">
+  <h2><span class="num">0</span>The whole pipeline</h2>
+  <p class="lede">Two phases. Prior Labs did the expensive one (left) once. You run the cheap one (right) every time you call <span class="mono">fit</span> and <span class="mono">predict</span>. Click a stage.</p>
+  <div class="inst">
+    <div class="row"><span class="tag">Pretraining (done once, offline)</span></div>
+    <div class="pipe" id="pipeA"></div>
+    <div class="row"><span class="tag">Using the model (every call)</span></div>
+    <div class="pipe" id="pipeB"></div>
+    <div class="detail" id="pipeDetail" aria-live="polite"></div>
+  </div>
+</section>
+
+<!-- 1 PRIOR -->
+<section id="prior">
+  <h2><span class="num">1</span>The prior: a machine that invents datasets</h2>
+  <p class="lede">Every training example for TabPFN is a whole dataset made by a random causal model: a random graph, a random function on every edge, and random noise pushed through it. Some nodes are read off as features and one as the label. Change the knobs and draw new worlds.</p>
+  <div class="inst">
+    <div class="split">
+      <div style="display:grid;gap:10px">
+        <label class="knob">Graph nodes<input type="range" id="kNodes" min="3" max="30" value="12"><output id="oNodes"></output></label>
+        <label class="knob">Redirection p<input type="range" id="kRed" min="0" max="100" value="30"><output id="oRed"></output></label>
+        <label class="knob">Extra edges<input type="range" id="kExtra" min="0" max="30" value="8"><output id="oExtra"></output></label>
+        <label class="knob">NN edges<input type="range" id="kNN" min="0" max="10" value="6"><output id="oNN"></output></label>
+        <label class="knob">Tree edges<input type="range" id="kTree" min="0" max="10" value="3"><output id="oTree"></output></label>
+        <label class="knob">Discretise edges<input type="range" id="kDisc" min="0" max="10" value="1"><output id="oDisc"></output></label>
+        <label class="knob">Edge noise<input type="range" id="kNoise" min="0" max="100" value="15"><output id="oNoise"></output></label>
+        <label class="knob">Classes<input type="range" id="kCls" min="2" max="3" value="3"><output id="oCls"></output></label>
+        <div class="row">
+          <button class="primary" id="newWorld">Draw a new world</button>
+          <button id="nonIid" aria-pressed="false">Non-i.i.d. rows</button>
+          <span class="cap mono" id="seedLbl"></span>
+        </div>
+      </div>
+      <div style="display:grid;gap:8px">
+        <svg id="dag" viewBox="0 0 420 260" role="img" aria-label="Random causal graph"></svg>
+        <div class="legend"><span><i style="background:var(--train)"></i>feature node</span><span><i style="background:var(--c1)"></i>label node</span><span><i style="background:var(--line)"></i>hidden node</span></div>
+      </div>
+    </div>
+    <div class="split">
+      <canvas id="priorScatter" height="300" aria-label="Scatter of two features coloured by class"></canvas>
+      <div style="display:grid;gap:8px;align-content:start">
+        <div class="cap">Two of the features plotted against each other, coloured by the label. 300 rows.</div>
+        <div id="edgeList" class="mono" style="font-size:12.5px;line-height:1.7"></div>
+        <div class="note">This is a simplified browser port of <span class="mono">tfs/prior.py</span>. The paper gives the recipe but not the numbers, so the knob ranges are our guesses. Trees give sharp, axis-aligned boundaries; neural-net edges give smooth ones; discretise edges give clusters.</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 2 TOKENS -->
+<section id="tokens">
+  <h2><span class="num">2</span>From a table to a grid of tokens</h2>
+  <p class="lede">The transformer never sees a flat sequence. It keeps the table's 2-D shape: one token per (row, group of 2 features), plus one label token per row. Test rows get a label token that says “missing”. Step through.</p>
+  <div class="inst">
+    <div class="steps" id="tokSteps"></div>
+    <div class="split">
+      <div class="scroll"><div id="tokView" style="min-width:300px"></div></div>
+      <div class="detail" id="tokText"></div>
+    </div>
+  </div>
+</section>
+
+<!-- 3 BLOCK -->
+<section id="block">
+  <h2><span class="num">3</span>One block: two kinds of attention and an MLP</h2>
+  <p class="lede">Each of the 12 blocks does three things in order. Pick a step, then click any token. Dark is the token doing the reading; blue is what it reads.</p>
+  <div class="inst">
+    <div class="row" id="blockModes"></div>
+    <div class="split">
+      <div class="scroll"><div id="blockGrid" style="min-width:300px"></div></div>
+      <div class="detail" id="blockText"></div>
+    </div>
+    <div class="eq" id="blockEq"></div>
+  </div>
+</section>
+
+<!-- 4 INSIDE -->
+<section id="inside">
+  <h2><span class="num">4</span>Inside the real model <span class="tag">real</span></h2>
+  <p class="lede">Breast-cancer data: 400 training rows and 169 test rows. These numbers come from the released classifier weights running inside our own <span class="mono">tfs/model.py</span>.</p>
+  <div class="inst">
+    <h3 style="margin:0;font-family:var(--f-display);font-size:18px">Where does the answer appear? Decode after every block</h3>
+    <svg id="lens" viewBox="0 0 640 230" role="img" aria-label="Test accuracy if decoded after each block"></svg>
+    <p class="cap" id="lensCap" style="margin:0"></p>
+  </div>
+  <div class="inst" style="margin-top:18px">
+    <h3 style="margin:0;font-family:var(--f-display);font-size:18px">Which training rows does a test row look at?</h3>
+    <div class="split">
+      <canvas id="attn" height="380" aria-label="Attention from a test row to training rows"></canvas>
+      <div style="display:grid;gap:10px;align-content:start">
+        <div class="legend"><span><i style="background:var(--c0)"></i>train, class 0 (malignant)</span><span><i style="background:var(--c1)"></i>train, class 1 (benign)</span><span><i style="background:var(--test)"></i>selected test row</span></div>
+        <div class="row"><button id="attnPrev">◀ Previous</button><button id="attnNext">Next ▶</button><button id="attnHard">Least confident row</button></div>
+        <div id="attnInfo" class="detail"></div>
+        <p class="cap" style="margin:0">Each point is a row, placed by a 2-D PCA of its 30 features. Lines show the 25 training rows this test row attends to most in the last block's item attention, averaged over heads. Thicker lines mean more weight. Click any orange-ringed point to select it.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 5 PARAMS -->
+<section id="params">
+  <h2><span class="num">5</span>Where the 7.2M weights go <span class="tag">real</span></h2>
+  <p class="lede">The released v2 classifier has 12 blocks, 192-wide tokens and 6 heads. Almost everything sits in the blocks; the encoders are tiny.</p>
+  <div class="inst"><svg id="paramsSvg" viewBox="0 0 640 260" role="img" aria-label="Parameter count per component"></svg></div>
+</section>
+
+<!-- 6 TRAINING -->
+<section id="training">
+  <h2><span class="num">6</span>Pretraining: learning to do Bayesian inference</h2>
+  <p class="lede">The loop never touches real data. Every step draws fresh synthetic datasets, hides some labels and grades the model on guessing them. Step through it, then see what happened when we trained one ourselves.</p>
+  <div class="inst">
+    <div class="loop" id="loop"></div>
+    <div class="row"><button class="primary" id="loopNext">Next step</button><button id="loopPlay" aria-pressed="false">Play</button><span class="cap mono" id="loopCount"></span></div>
+    <div class="detail" id="loopText"></div>
+  </div>
+  <div class="split" style="margin-top:18px">
+    <div class="inst">
+      <h3 style="margin:0;font-family:var(--f-display);font-size:17px">PFN vs exact Bayes <span class="tag">real · lesson 03A</span></h3>
+      <svg id="bayes" viewBox="0 0 420 260" role="img" aria-label="Error versus exact Bayes posterior"></svg>
+      <p class="cap" style="margin:0">On a toy prior (Bayesian logistic regression) the exact answer can be computed. The y-axis shows the mean gap between predicted P(y=1) and the exact posterior. The PFN learned to approximate it from examples alone, and it beats a max-likelihood fit most where data is scarce.</p>
+    </div>
+    <div class="inst">
+      <h3 style="margin:0;font-family:var(--f-display);font-size:17px">Our mini TabPFN, 3,000 steps <span class="tag">real · lesson 03B</span></h3>
+      <svg id="trainSvg" viewBox="0 0 420 260" role="img" aria-label="Training loss and accuracy on real datasets"></svg>
+      <p class="cap" style="margin:0">A 0.93M-parameter model trained for 15 minutes on our prior. Lines show accuracy on real datasets it never trained on; dotted marks are the released 7.2M model. The grey area is the training loss.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 7 ENSEMBLE -->
+<section id="ensemble">
+  <h2><span class="num">7</span>Prediction: eight views, one answer</h2>
+  <p class="lede"><span class="mono">TabPFNClassifier</span> runs the network 8 times on differently prepared copies of your table and averages the probabilities. Each copy shuffles the column order and the class ids, so the model's small biases average out. Click an estimator.</p>
+  <div class="inst">
+    <div class="ens" id="ens"></div>
+    <div class="detail" id="ensText"></div>
+    <div class="scroll"><table id="ensTable"></table></div>
+    <p class="cap" style="margin:0">Accuracy and log-loss on held-out rows <span class="tag">real · lesson 04</span>. Lower log-loss means better-calibrated probabilities. Ensembling mostly improves log-loss.</p>
+  </div>
+</section>
+
+<!-- 8 REGRESSION -->
+<section id="regression">
+  <h2><span class="num">8</span>Regression: a histogram, not a number <span class="tag">real</span></h2>
+  <p class="lede">For regression the head outputs 5,000 logits, one per narrow bucket of the (standardised) target. The model predicts a whole distribution. Below, the training data has two branches. Drag the slider and watch the density split into two peaks.</p>
+  <div class="inst">
+    <label class="knob" style="grid-template-columns:60px minmax(0,1fr) 52px">x =<input type="range" id="xq" min="0" max="24" value="5"><output id="oxq"></output></label>
+    <div class="split">
+      <svg id="regData" viewBox="0 0 420 280" role="img" aria-label="Training data"></svg>
+      <svg id="regDens" viewBox="0 0 420 280" role="img" aria-label="Predictive density"></svg>
+    </div>
+    <p class="cap" style="margin:0">Left: 400 training points from y = ±2·sin(2x) + noise. Right: TabPFN v2 regressor's predicted p(y | x, data), from one forward pass. The dashed line is the predicted mean, which can fall where the density is low. That is why you want the full distribution.</p>
+  </div>
+</section>
+
+<!-- 9 MAP -->
+<section id="map">
+  <h2><span class="num">9</span>Map to the code</h2>
+  <p class="lede">Every chapter has a lesson file you can run cell by cell in VS Code (interpreter: <span class="mono">Tabular-Tutorial/.venv</span>).</p>
+  <div class="files">
+    <div class="file"><b>Chapter 0</b><br><code>lesson_00_get_and_inspect_release.py</code><br>Download the weights and list every tensor.</div>
+    <div class="file"><b>Chapter 1</b><br><code>lesson_01_prior_from_scratch.py</code> · <code>tfs/prior.py</code><br>The full Python prior with all six steps.</div>
+    <div class="file"><b>Chapters 2–5</b><br><code>lesson_02_architecture_from_scratch.py</code> · <code>tfs/model.py</code><br>Our model matches the official one to 1e-13.</div>
+    <div class="file"><b>Chapter 6</b><br><code>lesson_03_pretraining_from_scratch.py</code> · <code>tfs/train.py</code><br>The toy Bayes check and mini pretraining.</div>
+    <div class="file"><b>Chapter 7</b><br><code>lesson_04_inference_ensemble.py</code><br>Quantile/SVD views, shuffles, fingerprint, temperature.</div>
+    <div class="file"><b>Chapter 8</b><br><code>lesson_05_regression_bar_distribution.py</code> · <code>tfs/bar_distribution.py</code><br>5,000 buckets, tails, mean and quantiles.</div>
+  </div>
+</section>
+</main>
+</div>
+
+<script>
+(() => {
+const $ = s => document.querySelector(s);
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const NS = "http://www.w3.org/2000/svg";
+function el(tag, attrs = {}, parent) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; }
+const redrawers = [];
+const onTheme = () => redrawers.forEach(f => f());
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", onTheme);
+new MutationObserver(onTheme).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+function fitCanvas(c) { const r = c.getBoundingClientRect(), d = devicePixelRatio || 1; const h = +c.getAttribute("height"); c.width = Math.max(1, r.width * d); c.height = h * d; c.style.height = h + "px"; const ctx = c.getContext("2d"); ctx.setTransform(d, 0, 0, d, 0, 0); return [ctx, r.width, h]; }
+let resizeT; addEventListener("resize", () => { clearTimeout(resizeT); resizeT = setTimeout(onTheme, 120); });
+
+/* ---------------- TOC highlight ---------------- */
+const links = [...document.querySelectorAll("#toc a")];
+const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) links.forEach(a => a.classList.toggle("on", a.getAttribute("href") === "#" + e.target.id)); }), { rootMargin: "-40% 0px -55% 0px" });
+document.querySelectorAll("main section").forEach(s => io.observe(s));
+
+/* ---------------- 0 PIPELINE ---------------- */
+const stagesA = [
+  ["Prior", "synthetic", "Random causal graphs produce millions of synthetic tables, each with its own rules.", "Each table is a fresh problem: a random graph, random functions on its edges, random noise. The prior decides what kinds of data the model will be good at. It is not released, and we rebuild it in chapter 1.", "tfs/prior.py"],
+  ["Split", "synthetic", "Each table is cut into a context (labels shown) and a query (labels hidden).", "Training rows keep their labels. Test rows have their labels hidden; those hidden labels are what the model is graded on.", "tfs/prior.py · get_batch"],
+  ["Forward + loss", "gpu", "The transformer predicts the hidden labels; the loss is cross-entropy.", "The loss is −log q(y_test | x_test, D_train). Minimising it across all prior tables pushes the network towards the Bayesian posterior predictive under that prior.", "tfs/train.py"],
+  ["~130M tables later", "gpu", "Weights θ are frozen and released (7.2M parameters).", "Prior Labs trained on about 130 million generated datasets. You download only the result: a 29 MB checkpoint.", "weights/tabpfn-v2-classifier.ckpt"],
+];
+const stagesB = [
+  ["fit(X, y)", "cpu", "Stores your table. No training happens.", "TabPFN's fit only saves the training data and fits the preprocessing. Learning happens inside the forward pass at prediction time; this is in-context learning.", "official TabPFNClassifier"],
+  ["8 views", "cpu", "Quantile/SVD and raw versions, shuffled columns and classes, a fingerprint column.", "The ensemble smooths over the network's small sensitivity to column order and class ids. See chapter 7.", "lesson_04_inference_ensemble.py"],
+  ["Encode", "model", "Cells become 192-d tokens; each row also gets a label token.", "Features are paired, standardised, given NaN flags, and projected to 192-d. Each column also gets a fixed random identity vector. See chapter 2.", "tfs/model.py · encode_features"],
+  ["12 blocks", "model", "Attention across columns, then across rows, then an MLP.", "Test rows read training rows; training rows never read test rows. This is where the 'learning' happens. See chapter 3.", "tfs/model.py · Block"],
+  ["Head", "model", "The test rows' label tokens become logits, then probabilities.", "A 2-layer MLP reads the label-column token of each test row: 10 logits for classification, 5,000 buckets for regression. Softmax with temperature 0.9.", "tfs/model.py · head"],
+  ["Average", "cpu", "Average the 8 probability vectors to get the answer.", "Undo each estimator's class shuffle, then average. One call returns predict_proba for every test row.", "lesson_04 · ensemble_predict"],
+];
+function buildPipe(container, stages, offline) {
+  stages.forEach((s, i) => {
+    const b = document.createElement("button");
+    b.className = "stage" + (offline ? " offline" : "");
+    b.setAttribute("aria-pressed", "false");
+    b.innerHTML = `<span class="who">${s[1]}</span><b>${s[0]}</b><span>${s[2]}</span>`;
+    b.onclick = () => showStage(b, s);
+    container.appendChild(b);
+  });
+}
+function showStage(btn, s) {
+  document.querySelectorAll(".stage").forEach(x => x.setAttribute("aria-pressed", "false"));
+  btn.setAttribute("aria-pressed", "true");
+  $("#pipeDetail").innerHTML = `<h4>${s[0]}</h4><p>${s[3]}</p><p class="cap mono">→ ${s[4]}</p>`;
+}
+buildPipe($("#pipeA"), stagesA, true); buildPipe($("#pipeB"), stagesB, false);
+showStage($("#pipeB").children[3], stagesB[3]);
+
+/* ---------------- 1 PRIOR (browser port) ---------------- */
+function mulberry(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+let R = mulberry(1);
+const randn = () => { let u = 0, v = 0; while (!u) u = R(); while (!v) v = R(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+const randi = n => Math.floor(R() * n);
+function gamma(k) { if (k < 1) return gamma(k + 1) * Math.pow(R(), 1 / k); const d = k - 1 / 3, c = 1 / Math.sqrt(9 * d); for (;;) { let x, v; do { x = randn(); v = 1 + c * x; } while (v <= 0); v = v * v * v; const u = R(); if (u < 1 - .0331 * x ** 4 || Math.log(u) < .5 * x * x + d * (1 - v + Math.log(v))) return d * v; } }
+const D = 3, NROWS = 300;
+const ACTS = { tanh: Math.tanh, sin: Math.sin, abs: Math.abs, relu: x => Math.max(0, x), square: x => Math.min(25, x * x), step: x => x > 0 ? 1 : 0, sigmoid: x => 1 / (1 + Math.exp(-x)), identity: x => x, mod: x => ((x % 1) + 1) % 1 };
+const quant = (arr, q) => { const s = [...arr].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(q * s.length))]; };
+function makeEdge(kind) {
+  if (kind === "nn") {
+    const W = [...Array(D)].map(() => [...Array(D)].map(() => randn() * Math.sqrt(2 / (2 * D)))), b = [...Array(D)].map(() => randn() * .5);
+    const names = Object.keys(ACTS), name = names[randi(names.length)], f = ACTS[name];
+    return { name: `nn[${name}]`, f: X => X.map(r => W.map((w, j) => f(w.reduce((s, wi, i) => s + wi * r[i], 0) + b[j]))) };
+  }
+  if (kind === "tree") {
+    const depth = 1 + randi(3), feats = [...Array(depth)].map(() => randi(D)), qs = [...Array(depth)].map(() => .1 + .8 * R());
+    const leaves = [...Array(2 ** depth)].map(() => [...Array(D)].map(randn));
+    return { name: `tree[depth ${depth}]`, f: X => { const thr = feats.map((j, l) => quant(X.map(r => r[j]), qs[l])); return X.map(r => leaves[feats.reduce((s, j, l) => s + (r[j] > thr[l] ? 2 ** l : 0), 0)]); } };
+  }
+  const K = 2 + Math.round(gamma(2) * 2), P = [...Array(K)].map(() => [...Array(D)].map(randn)), E = [...Array(K)].map(() => [...Array(D)].map(randn));
+  return { name: `discretise[K=${K}]`, f: X => X.map(r => { let bi = 0, bd = Infinity; P.forEach((p, i) => { const d = p.reduce((s, v, j) => s + (v - r[j]) ** 2, 0); if (d < bd) { bd = d; bi = i; } }); return E[bi]; }) };
+}
+function standardise(X) { for (let j = 0; j < D; j++) { const col = X.map(r => r[j]); const m = col.reduce((a, b) => a + b) / col.length; const s = Math.sqrt(col.reduce((a, b) => a + (b - m) ** 2, 0) / col.length) + 1e-6; X.forEach(r => r[j] = isFinite(r[j]) ? (r[j] - m) / s : 0); } return X; }
+const priorState = { seed: 1, nonIid: false };
+function knobs() { return { n: +$("#kNodes").value, p: +$("#kRed").value / 100, extra: +$("#kExtra").value / 100, w: [+$("#kNN").value, +$("#kTree").value, +$("#kDisc").value], noise: +$("#kNoise").value / 100 * .6, K: +$("#kCls").value }; }
+function sampleWorld() {
+  for (let tries = 0; tries < 30; tries++) {
+    R = mulberry(priorState.seed * 7919 + tries);
+    const k = knobs();
+    const parents = [[]];
+    for (let i = 1; i < k.n; i++) { let t = randi(i); if (parents[t].length && R() < k.p) t = parents[t][0]; const ps = new Set([t]); for (let j = 0; j < i; j++) if (j !== t && R() < k.extra) ps.add(j); parents.push([...ps].sort((a, b) => a - b)); }
+    const wsum = k.w.reduce((a, b) => a + b) || 1, kinds = ["nn", "tree", "disc"];
+    const pick = () => { let u = R() * wsum; for (let i = 0; i < 3; i++) { u -= k.w[i]; if (u <= 0) return kinds[i]; } return "nn"; };
+    const edges = {}; parents.forEach((ps, c) => ps.forEach(p => edges[p + ">" + c] = makeEdge(wsum === 0 ? "nn" : pick())));
+    const vals = [];
+    for (let i = 0; i < k.n; i++) {
+      let X;
+      if (!parents[i].length) {
+        X = [...Array(NROWS)].map(() => [...Array(D)].map(randn));
+        if (priorState.nonIid) { const M = 5, protos = [...Array(M)].map(() => X[randi(NROWS)]); X = X.map(() => { const g = [...Array(M)].map(() => gamma(.15)); const s = g.reduce((a, b) => a + b) || 1; return [...Array(D)].map((_, j) => g.reduce((acc, gi, m) => acc + gi / s * protos[m][j], 0) + .08 * randn()); }); }
+      } else {
+        X = [...Array(NROWS)].map(() => Array(D).fill(0));
+        parents[i].forEach(p => { const out = edges[p + ">" + i].f(vals[p]); out.forEach((r, a) => r.forEach((v, j) => X[a][j] += v)); });
+        X.forEach(r => { for (let j = 0; j < D; j++) r[j] += k.noise * randn(); });
+      }
+      vals.push(standardise(X));
+    }
+    const target = randi(k.n), tdim = randi(D);
+    const others = [...Array(k.n).keys()].filter(i => i !== target);
+    const fA = others.length ? others[randi(others.length)] : target, fB = others.length > 1 ? others.filter(i => i !== fA)[randi(others.length - 1)] : fA;
+    const z = vals[target].map(r => r[tdim]);
+    const cuts = [...Array(k.K - 1)].map(() => .15 + .7 * R()).sort().map(q => quant(z, q));
+    const y = z.map(v => cuts.filter(c => v > c).length);
+    const counts = [...Array(k.K)].map((_, c) => y.filter(v => v === c).length);
+    if (Math.min(...counts) < 5) continue;
+    const da = randi(D), db = fA === fB ? (da + 1) % D : randi(D);
+    return { parents, edges, target, feats: [fA, fB], pts: vals[fA].map((r, i) => [r[da], vals[fB][i][db], y[i]]), counts };
+  }
+  return null;
+}
+let world = null;
+function drawDag() {
+  const svg = $("#dag"); svg.innerHTML = ""; if (!world) return;
+  const P = world.parents, n = P.length, depth = [];
+  P.forEach((ps, i) => depth[i] = ps.length ? 1 + Math.max(...ps.map(p => depth[p])) : 0);
+  const maxd = Math.max(...depth), layers = {};
+  depth.forEach((d, i) => (layers[d] = layers[d] || []).push(i));
+  const pos = [];
+  Object.entries(layers).forEach(([d, ids]) => ids.forEach((id, j) => pos[id] = [30 + (j + .5) * (360 / ids.length), 22 + (+d) * (216 / Math.max(1, maxd))]));
+  const defs = el("defs", {}, svg), mk = el("marker", { id: "ar", viewBox: "0 0 10 10", refX: 16, refY: 5, markerWidth: 5, markerHeight: 5, orient: "auto" }, defs);
+  el("path", { d: "M0,0L10,5L0,10z", fill: css("--muted") }, mk);
+  P.forEach((ps, c) => ps.forEach(p => { const kind = world.edges[p + ">" + c].name; el("line", { x1: pos[p][0], y1: pos[p][1], x2: pos[c][0], y2: pos[c][1], stroke: kind.startsWith("tree") ? css("--c2") : kind.startsWith("disc") ? css("--c0") : css("--line"), "stroke-width": kind.startsWith("nn") ? 1.2 : 2, "marker-end": "url(#ar)" }, svg); }));
+  P.forEach((_, i) => {
+    const isT = i === world.target, isF = world.feats.includes(i);
+    el("circle", { cx: pos[i][0], cy: pos[i][1], r: 9, fill: isT ? css("--c1") : isF ? css("--train") : css("--surface"), stroke: isT || isF ? "none" : css("--muted"), "stroke-width": 1 }, svg);
+    const t = el("text", { x: pos[i][0], y: pos[i][1] + 3.5, "text-anchor": "middle", "font-size": 9 }, svg); t.textContent = i;
+    if (isT || isF) t.setAttribute("fill", css("--surface"));
+  });
+  const lg = el("text", { x: 412, y: 254, "text-anchor": "end", "font-size": 10, class: "mut" }, svg); lg.textContent = "edge colour: grey = NN · purple = tree · teal = discretise";
+}
+function drawScatter() {
+  const c = $("#priorScatter"); const [ctx, w, h] = fitCanvas(c); ctx.clearRect(0, 0, w, h);
+  if (!world) { ctx.fillStyle = css("--muted"); ctx.fillText("No valid world with these knobs. Try more nodes or classes = 2.", 12, 24); return; }
+  const xs = world.pts.map(p => p[0]), ys = world.pts.map(p => p[1]);
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const sx = v => 14 + (v - x0) / (x1 - x0 || 1) * (w - 28), sy = v => h - 14 - (v - y0) / (y1 - y0 || 1) * (h - 28);
+  const cols = [css("--c0"), css("--c1"), css("--c2")];
+  world.pts.forEach(p => { ctx.fillStyle = cols[p[2]]; ctx.globalAlpha = .8; ctx.beginPath(); ctx.arc(sx(p[0]), sy(p[1]), 3, 0, 7); ctx.fill(); });
+  ctx.globalAlpha = 1; ctx.fillStyle = css("--muted"); ctx.font = "12px " + css("--f-mono");
+  ctx.fillText(`x: node ${world.feats[0]}   y: node ${world.feats[1]}`, 14, 14);
+}
+function renderPrior() {
+  ["Nodes", "Red", "Extra", "NN", "Tree", "Disc", "Noise", "Cls"].forEach(k => { const v = +$("#k" + k).value; $("#o" + k).textContent = ({ Red: (v / 100).toFixed(2), Extra: (v / 100).toFixed(2), Noise: (v / 100 * .6).toFixed(2) })[k] ?? v; });
+  world = sampleWorld();
+  $("#seedLbl").textContent = `world #${priorState.seed}`;
+  drawDag(); drawScatter();
+  if (world) {
+    const kinds = {}; Object.values(world.edges).forEach(e => { const b = e.name.split("[")[0]; kinds[b] = (kinds[b] || 0) + 1; });
+    $("#edgeList").innerHTML = `${world.parents.length} nodes · ${Object.keys(world.edges).length} edges<br>${Object.entries(kinds).map(([k, v]) => `${k}: ${v}`).join(" · ")}<br>label = node ${world.target}, class sizes ${world.counts.join(" / ")}<br>first edges: ${Object.entries(world.edges).slice(0, 4).map(([k, e]) => k.replace(">", "→") + " " + e.name).join(", ")}`;
+  } else $("#edgeList").textContent = "Rejected 30 worlds in a row (a class was too small). Real generators reject degenerate tasks the same way.";
+}
+document.querySelectorAll("#prior input").forEach(i => i.addEventListener("input", renderPrior));
+$("#newWorld").onclick = () => { priorState.seed++; renderPrior(); };
+$("#nonIid").onclick = e => { priorState.nonIid = !priorState.nonIid; e.target.setAttribute("aria-pressed", priorState.nonIid); renderPrior(); };
+redrawers.push(() => { drawDag(); drawScatter(); });
+renderPrior();
+
+/* ---------------- 2 TOKENS ---------------- */
+const tbl = { feats: ["age", "income", "debt", "score", "tenure"], rows: [[34, 52, 4.1, 710, 6, 1], [51, 88, null, 655, 12, 0], [27, 31, 0.8, 690, 2, 1], [45, 64, 7.3, 600, 9, 0], [39, 47, 2.2, null, 4, 1], [30, 58, 1.9, 702, 3, null], [58, 41, 6.6, 615, 15, null]] };
+const NTR = 5;
+const tokSteps = [
+  ["Raw table", "Five training rows with labels and two test rows with no label. Blanks are missing values. TabPFN reads train and test rows together, train first."],
+  ["Pair the features", "v2 packs <b>2 features per token</b>: age+income, debt+score, and tenure plus a zero-padding column. Fewer tokens means a cheaper model. Constant columns are dropped inside each pair."],
+  ["Clean the numbers", "Each missing cell gets a flag (−2 for NaN, +2 / +4 for ±inf) and is filled with the <b>training</b> mean. Then every column is standardised using <b>training-row</b> statistics only. Each token's input is [value_a, value_b, flag_a, flag_b], 4 numbers."],
+  ["Project to 192-d", "A linear layer (4→192, no bias) turns each pair into a 192-d token. Each column group also gets a <b>column identity</b>: a fixed random vector (seed 0) passed through a learned 48→192 layer, so two columns with identical values still look different."],
+  ["Add the label column", "Each row gets one more token for its label: [y, flag] → 192-d. Test rows have y = missing, so their label token says “unknown” (flag −2). The model's job is to fill exactly those tokens."],
+];
+let tokI = 0;
+function renderTok() {
+  const v = $("#tokView"); let html = "";
+  const fmt = x => x === null ? `<span style="color:var(--test)">·</span>` : x;
+  if (tokI === 0) {
+    html = `<div class="scroll"><table style="min-width:0"><tr><th></th>${tbl.feats.map(f => `<th>${f}</th>`).join("")}<th>y</th></tr>${tbl.rows.map((r, i) => `<tr><td><span class="tag ${i < NTR ? "train" : "test"}">${i < NTR ? "train" : "test"}</span></td>${r.slice(0, 5).map(x => `<td>${fmt(x)}</td>`).join("")}<td>${r[5] === null ? `<b style="color:var(--test)">?</b>` : r[5]}</td></tr>`).join("")}</table></div>`;
+  } else {
+    const groups = tokI >= 1 ? ["age·income", "debt·score", "tenure·0"] : [];
+    const cols = groups.length + (tokI >= 4 ? 1 : 0);
+    html = `<div class="tg" style="grid-template-columns:52px repeat(${cols},minmax(0,1fr))"><div></div>${groups.map(g => `<div class="rh" style="place-items:center">${g}</div>`).join("")}${tokI >= 4 ? `<div class="rh" style="place-items:center;color:var(--c1)">label</div>` : ""}`;
+    tbl.rows.forEach((r, i) => {
+      html += `<div class="rh" style="color:var(${i < NTR ? "--train" : "--test"})">${i < NTR ? "tr" : "te"} ${i}</div>`;
+      [[0, 1], [2, 3], [4, -1]].forEach(([a, b]) => {
+        const va = r[a], vb = b < 0 ? 0 : r[b];
+        let inner = tokI === 1 ? `${fmt(va)} | ${fmt(vb)}` : tokI === 2 ? `${va === null ? "μ" : "z"},${vb === null ? "μ" : "z"} ${va === null || vb === null ? "⚑" : ""}` : "▦ 192";
+        html += `<div class="tok ${i < NTR ? "train" : "test"}" style="cursor:default">${inner}</div>`;
+      });
+      if (tokI >= 4) html += `<div class="tok ${i < NTR ? "train" : "test"}" style="cursor:default;color:var(--c1)">${r[5] === null ? "? ⚑" : "y=" + r[5]}</div>`;
+    });
+    html += `</div><p class="cap" style="margin:8px 0 0">Shape: (rows ${tbl.rows.length}) × (groups ${groups.length}${tokI >= 4 ? " + 1 label" : ""})${tokI >= 3 ? " × 192" : ""}</p>`;
+  }
+  v.innerHTML = html;
+  $("#tokText").innerHTML = `<h4>${tokSteps[tokI][0]}</h4><p>${tokSteps[tokI][1]}</p><p class="cap mono">tfs/model.py → ${["forward()", "encode_features (a)", "encode_features (b–e)", "x_embed + column_identity", "encode_targets + y_embed"][tokI]}</p>`;
+  document.querySelectorAll("#tokSteps button").forEach((b, i) => b.setAttribute("aria-pressed", i === tokI));
+}
+tokSteps.forEach((s, i) => { const b = document.createElement("button"); b.textContent = `${i + 1}. ${s[0]}`; b.onclick = () => { tokI = i; renderTok(); }; $("#tokSteps").appendChild(b); });
+renderTok();
+
+/* ---------------- 3 BLOCK ---------------- */
+const BR = 7, BC = 4, BTR = 5; // rows, cols (3 groups + label), train rows
+const modes = [
+  ["Feature attention", "Within one row, every token attends to every other token in that row, including the row's label token. Features exchange information (“income is high <i>and</i> debt is low”). Rows don't talk to each other here.", "h = LayerNorm(h + Attn_row(h))     # batch = rows; sequence = the row's G+1 tokens"],
+  ["Item attention", "Within one column, rows attend to rows. Training rows read all training rows. <b>Test rows read only training rows</b>: never themselves, never other test rows. So each test prediction is independent of the others, and the training rows' keys and values can be cached once. In v2 all 6 query heads of a test row share a single key/value head (multi-query attention), so the cache is 6× smaller.", "h = LayerNorm(h + Attn_col(h))     # batch = columns; train→train, test→train only"],
+  ["MLP", "Each token is updated on its own by a 192→768→192 MLP (GELU). No mixing.", "h = LayerNorm(h + W2·GELU(W1·h))"],
+];
+let mode = 1, sel = [5, 3];
+function renderBlock() {
+  const g = $("#blockGrid"); let html = `<div class="tg" style="grid-template-columns:52px repeat(${BC},minmax(0,1fr))"><div></div>`;
+  ["pair 1", "pair 2", "pair 3", "label"].forEach(n => html += `<div class="rh" style="place-items:center">${n}</div>`);
+  for (let r = 0; r < BR; r++) {
+    html += `<div class="rh" style="color:var(${r < BTR ? "--train" : "--test"})">${r < BTR ? "train" : "test"} ${r}</div>`;
+    for (let c = 0; c < BC; c++) {
+      const isQ = r === sel[0] && c === sel[1];
+      let isK = false;
+      if (mode === 0) isK = r === sel[0] && !isQ;
+      if (mode === 1) isK = c === sel[1] && r < BTR;   // everyone reads training rows only
+      const dim = !isQ && !isK;
+      html += `<div class="tok ${r < BTR ? "train" : "test"} ${isQ ? "q" : ""} ${isK && !isQ ? "k" : ""} ${dim ? "dim" : ""}" data-r="${r}" data-c="${c}" role="button" tabindex="0" aria-label="row ${r} column ${c}">${c === 3 ? (r < BTR ? "y" : "?") : ""}</div>`;
+    }
+  }
+  g.innerHTML = html + "</div>";
+  g.querySelectorAll(".tok").forEach(t => { const go = () => { sel = [+t.dataset.r, +t.dataset.c]; renderBlock(); }; t.onclick = go; t.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } }; });
+  const who = sel[0] < BTR ? "a training row" : "a test row";
+  let extra = "";
+  if (mode === 1) extra = sel[0] < BTR ? `<p>This is ${who}: it reads all ${BTR} training rows, itself included.</p>` : `<p>This is ${who}: it reads the ${BTR} training rows only. Its own cell and the other test row are excluded.</p>`;
+  if (mode === 0) extra = `<p>It reads the ${BC - 1} other tokens in row ${sel[0]}.</p>`;
+  if (mode === 2) extra = `<p>Nothing else is read.</p>`;
+  $("#blockText").innerHTML = `<h4>${mode + 1}. ${modes[mode][0]}</h4><p>${modes[mode][1]}</p>${extra}`;
+  $("#blockEq").textContent = modes[mode][2] + "\n\nreal sizes: rows R = 569, groups G = 15 (+1 label), width E = 192, heads H = 6 × 32 dims, blocks = 12";
+  document.querySelectorAll("#blockModes button").forEach((b, i) => b.setAttribute("aria-pressed", i === mode));
+}
+modes.forEach((m, i) => { const b = document.createElement("button"); b.textContent = `${i + 1}. ${m[0]}`; b.onclick = () => { mode = i; renderBlock(); }; $("#blockModes").appendChild(b); });
+renderBlock();
+
+/* ---------------- 6 LOOP ---------------- */
+const loopSteps = [
+  ["Sample", "Draw 32 brand-new tables from the prior. Each has its own graph and rules, and none has been seen before."],
+  ["Split", "Pick a cut point at random. Rows before it keep their labels (the context). Rows after it have their labels hidden (the queries)."],
+  ["Predict", "One forward pass: the model reads the context and outputs class probabilities for every query row."],
+  ["Score", "Loss = average −log(probability given to the true hidden label). A confident wrong answer costs a lot."],
+  ["Update", "Backpropagate and take one AdamW step. Then throw the tables away; they are never reused."],
+];
+let li = 0, lcount = 0, ltimer = null;
+loopSteps.forEach(s => { const d = document.createElement("div"); d.className = "lstep"; d.innerHTML = `<b>${s[0]}</b>${s[1].split(".")[0]}.`; $("#loop").appendChild(d); });
+function renderLoop() { [...$("#loop").children].forEach((d, i) => d.classList.toggle("on", i === li)); $("#loopText").innerHTML = `<h4>${loopSteps[li][0]}</h4><p>${loopSteps[li][1]}</p>`; $("#loopCount").textContent = `step ${lcount + 1} · ${(lcount + 1) * 32} tables seen (the released model saw ~130,000,000)`; }
+function loopNext() { li = (li + 1) % 5; if (li === 0) lcount++; renderLoop(); }
+$("#loopNext").onclick = loopNext;
+$("#loopPlay").onclick = e => { if (ltimer) { clearInterval(ltimer); ltimer = null; e.target.setAttribute("aria-pressed", "false"); e.target.textContent = "Play"; } else { ltimer = setInterval(loopNext, 1100); e.target.setAttribute("aria-pressed", "true"); e.target.textContent = "Pause"; } };
+renderLoop();
+
+/* ---------------- 7 ENSEMBLE ---------------- */
+const ests = [...Array(8)].map((_, i) => { const r = mulberry(40 + i); const perm = a => { a = [...a]; for (let j = a.length - 1; j > 0; j--) { const k = Math.floor(r() * (j + 1)); [a[j], a[k]] = [a[k], a[j]]; } return a; }; return { view: i % 2 ? "raw" : "quantile+SVD", cols: perm(["age", "inc", "debt", "score", "ten"]).slice(0, 5), cls: perm([0, 1, 2]), p: .55 + r() * .35 }; });
+let ei = 0;
+function renderEns() {
+  const box = $("#ens"); box.innerHTML = "";
+  ests.forEach((e, i) => { const b = document.createElement("button"); b.className = "est"; b.style.textAlign = "left"; b.setAttribute("aria-pressed", i === ei); if (i === ei) { b.style.borderColor = "var(--ink)"; b.style.background = "var(--surface)"; } b.innerHTML = `<b>#${i + 1}</b>${e.view}<br>cls ${e.cls.join("")}<div class="bar"><span style="width:${e.p * 100}%"></span></div>`; b.onclick = () => { ei = i; renderEns(); }; box.appendChild(b); });
+  const e = ests[ei], avg = ests.reduce((s, x) => s + x.p, 0) / 8;
+  $("#ensText").innerHTML = `<h4>Estimator ${ei + 1}: ${e.view} view</h4><p>${e.view === "raw" ? "The features go in as they are." : "Each feature is mapped through its empirical CDF to (0, 1) using n/10 quantiles. The original features are kept alongside, and SVD components of the whole table are added."} The column order becomes <span class="mono">${e.cols.join(", ")}</span> and class ids are relabelled <span class="mono">0,1,2 → ${e.cls.join(",")}</span>. A fingerprint column (a hash of each row) helps tell duplicate rows apart. Outliers beyond 12 std are clipped.</p><p>The bars are illustrative P(class 1) values for one test row. Each estimator gives a slightly different answer; their average is <b>${avg.toFixed(2)}</b>, after applying <span class="mono">softmax(logits / 0.9)</span> to each.</p>`;
+}
+renderEns();
+
+/* ---------------- DATA-DRIVEN CHARTS ---------------- */
+let DATA = null;
+function axisText(svg, x, y, s, anchor = "middle", cls = "mut", size = 11) { const t = el("text", { x, y, "text-anchor": anchor, "font-size": size, class: cls }, svg); t.textContent = s; return t; }
+
+function drawLens() {
+  const svg = $("#lens"); svg.innerHTML = ""; const L = DATA.layer_lens, W = 640, H = 230, l = 44, r = 12, t = 16, b = 34;
+  const x = i => l + (i + .5) * (W - l - r) / 12, y = v => t + (1 - v) * (H - t - b);
+  [0, .25, .5, .75, 1].forEach(v => { el("line", { x1: l, x2: W - r, y1: y(v), y2: y(v), stroke: css("--line") }, svg); axisText(svg, l - 6, y(v) + 4, (v * 100) + "%", "end"); });
+  el("line", { x1: l, x2: W - r, y1: y(L.base_rate), y2: y(L.base_rate), stroke: css("--muted"), "stroke-dasharray": "4 4" }, svg);
+  axisText(svg, W - r, y(L.base_rate) - 5, "always predict the majority class", "end");
+  const bw = (W - l - r) / 12 * .62;
+  L.acc.forEach((v, i) => { el("rect", { x: x(i) - bw / 2, y: y(v), width: bw, height: y(0) - y(v), fill: i >= 8 ? css("--train") : css("--line"), rx: 2 }, svg); axisText(svg, x(i), H - b + 16, i + 1); axisText(svg, x(i), y(v) - 5, Math.round(v * 100), "middle", "", 10); });
+  axisText(svg, l + (W - l - r) / 2, H - 2, "decode after block …");
+  $("#lensCap").textContent = `If you stop after block 1–8 and decode, the model is at chance (${Math.round(L.acc[0] * 100)}%: it predicts one class for every row). The answer forms only in blocks 9–12, reaching ${Math.round(L.acc[11] * 100)}%. The early blocks build representations that only make sense to the later ones.`;
+}
+
+let attnSel = 0;
+function drawAttn() {
+  const c = $("#attn"); const [ctx, w, h] = fitCanvas(c); ctx.clearRect(0, 0, w, h);
+  const A = DATA.attention, all = A.train.concat(A.test);
+  const xs = all.map(p => p[0]), ys = all.map(p => p[1]);
+  const q = (arr, p) => { const s = [...arr].sort((a, b) => a - b); return s[Math.floor(p * (s.length - 1))]; };
+  const x0 = q(xs, .01), x1 = q(xs, .99), y0 = q(ys, .01), y1 = q(ys, .99);
+  const sx = v => 14 + Math.min(1, Math.max(0, (v - x0) / (x1 - x0))) * (w - 28), sy = v => h - 14 - Math.min(1, Math.max(0, (v - y0) / (y1 - y0))) * (h - 28);
+  const cols = [css("--c0"), css("--c1")];
+  A.train.forEach(p => { ctx.fillStyle = cols[p[2]]; ctx.globalAlpha = .35; ctx.beginPath(); ctx.arc(sx(p[0]), sy(p[1]), 2.6, 0, 7); ctx.fill(); });
+  ctx.globalAlpha = 1;
+  A.test.forEach((p, i) => { if (i === attnSel) return; ctx.strokeStyle = css("--test"); ctx.globalAlpha = .45; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(sx(p[0]), sy(p[1]), 3, 0, 7); ctx.stroke(); });
+  ctx.globalAlpha = 1;
+  const t = A.test[attnSel], idx = A.top_idx[attnSel], wts = A.top_w[attnSel], wmax = Math.max(...wts);
+  idx.forEach((j, k) => { const p = A.train[j]; ctx.strokeStyle = cols[p[2]]; ctx.globalAlpha = .25 + .75 * wts[k] / wmax; ctx.lineWidth = .6 + 4 * wts[k] / wmax; ctx.beginPath(); ctx.moveTo(sx(t[0]), sy(t[1])); ctx.lineTo(sx(p[0]), sy(p[1])); ctx.stroke(); ctx.beginPath(); ctx.fillStyle = cols[p[2]]; ctx.arc(sx(p[0]), sy(p[1]), 4, 0, 7); ctx.fill(); });
+  ctx.globalAlpha = 1; ctx.fillStyle = css("--test"); ctx.strokeStyle = css("--surface"); ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(sx(t[0]), sy(t[1]), 7, 0, 7); ctx.fill(); ctx.stroke();
+  c._hit = A.test.map((p, i) => [sx(p[0]), sy(p[1]), i]);
+  const mass1 = idx.reduce((s, j, k) => s + (A.train[j][2] === 1 ? wts[k] : 0), 0), tot = wts.reduce((a, b) => a + b);
+  const pred = t[3] > .5 ? 1 : 0, ok = pred === t[2];
+  $("#attnInfo").innerHTML = `<h4>Test row ${attnSel + 1} of ${A.test.length}</h4><p class="mono" style="font-size:13px">true label: class ${t[2]}<br>predicted P(class 1) = ${t[3].toFixed(3)} → class ${pred} <span style="color:var(${ok ? "--good" : "--c1"})">${ok ? "✓ correct" : "✗ wrong"}</span><br>top-25 rows hold ${(tot * 100).toFixed(1)}% of the attention<br>of that, ${(mass1 / tot * 100).toFixed(0)}% goes to class-1 rows</p>`;
+}
+function attnClick(e) { const c = $("#attn"), r = c.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top; let best = null, bd = 196; (c._hit || []).forEach(([x, y, i]) => { const d = (x - mx) ** 2 + (y - my) ** 2; if (d < bd) { bd = d; best = i; } }); if (best !== null) { attnSel = best; drawAttn(); } }
+
+function drawParams() {
+  const svg = $("#paramsSvg"); svg.innerHTML = ""; const P = Object.entries(DATA.params), tot = P.reduce((s, [, v]) => s + v, 0);
+  const W = 640, l = 170, r = 90, rowH = 34, maxv = Math.max(...P.map(p => p[1]));
+  P.forEach(([k, v], i) => { const y = 10 + i * rowH; axisText(svg, l - 10, y + 17, k, "end", "", 13); el("rect", { x: l, y: y + 5, width: Math.max(2, v / maxv * (W - l - r)), height: 18, rx: 3, fill: k.includes("×12") ? css("--train") : css("--muted") }, svg); axisText(svg, l + Math.max(2, v / maxv * (W - l - r)) + 6, y + 18, `${v.toLocaleString()}  (${(v / tot * 100).toFixed(1)}%)`, "start", "mut", 11); });
+  axisText(svg, l, 10 + P.length * rowH + 14, `total ${tot.toLocaleString()} parameters · one block = 589,824 = attention 8×192² + MLP 2×192×768`, "start", "mut", 11);
+}
+
+function lineChart(svg, cfg) {
+  svg.innerHTML = ""; const W = 420, H = 260, l = 44, r = 14, t = 14, b = 36;
+  const x = v => l + (v - cfg.x0) / (cfg.x1 - cfg.x0) * (W - l - r), y = v => t + (1 - (v - cfg.y0) / (cfg.y1 - cfg.y0)) * (H - t - b);
+  cfg.yticks.forEach(v => { el("line", { x1: l, x2: W - r, y1: y(v), y2: y(v), stroke: css("--line") }, svg); axisText(svg, l - 6, y(v) + 4, cfg.yfmt(v), "end"); });
+  cfg.xticks.forEach(v => axisText(svg, x(v), H - b + 16, v));
+  axisText(svg, l + (W - l - r) / 2, H - 4, cfg.xlabel);
+  return { x, y, W, H, l, r, t, b };
+}
+function drawBayes() {
+  const B = DATA.bayes, svg = $("#bayes");
+  const g = lineChart(svg, { x0: 0, x1: 37, y0: 0, y1: .3, yticks: [0, .1, .2, .3], xticks: B.n, yfmt: v => v.toFixed(1), xlabel: "number of training rows" });
+  [["mle", css("--muted"), "max-likelihood fit"], ["pfn", css("--train"), "PFN (ours)"]].forEach(([k, col, name], s) => {
+    el("polyline", { points: B.n.map((n, i) => `${g.x(n)},${g.y(B[k][i])}`).join(" "), fill: "none", stroke: col, "stroke-width": 2.5 }, svg);
+    B.n.forEach((n, i) => el("circle", { cx: g.x(n), cy: g.y(B[k][i]), r: 3.5, fill: col }, svg));
+    axisText(svg, g.x(B.n[0]) + 8, g.y(B[k][0]) + (s ? 14 : -6), name, "start", "", 12).setAttribute("fill", col);
+  });
+}
+function drawTrain() {
+  const T = DATA.training, svg = $("#trainSvg");
+  const g = lineChart(svg, { x0: 0, x1: 3000, y0: .5, y1: 1, yticks: [.5, .6, .7, .8, .9, 1], xticks: [0, 1000, 2000, 3000], yfmt: v => Math.round(v * 100) + "%", xlabel: "training step" });
+  const lmax = 1.7, lmin = 1.2, ly = v => g.t + (1 - (v - .5)) * (g.H - g.t - g.b);
+  const lossY = v => g.y(.5 + (lmax - v) / (lmax - lmin) * .25);
+  el("polygon", { points: [`${g.x(T.steps[0])},${g.y(.5)}`, ...T.steps.map((s, i) => `${g.x(s)},${lossY(T.loss[i])}`), `${g.x(3000)},${g.y(.5)}`].join(" "), fill: css("--soft") }, svg);
+  const cols = { iris: css("--c2"), wine: css("--c1"), breast_cancer: css("--c0") };
+  Object.entries(cols).forEach(([k, col]) => {
+    el("polyline", { points: T.steps.map((s, i) => `${g.x(s)},${g.y(T[k][i])}`).join(" "), fill: "none", stroke: col, "stroke-width": 2 }, svg);
+    el("line", { x1: g.x(2600), x2: g.x(3000), y1: g.y(T.released[k]), y2: g.y(T.released[k]), stroke: col, "stroke-width": 2, "stroke-dasharray": "3 3" }, svg);
+    const last = T[k][T[k].length - 1];
+    axisText(svg, g.x(3000) - 4, g.y(last) + (k === "iris" ? -6 : k === "wine" ? 14 : 14), k.replace("_", " "), "end", "", 11).setAttribute("fill", col);
+  });
+  axisText(svg, g.x(1500), g.y(.53), `loss ${T.loss[0]} → ${T.loss[T.loss.length - 1]}`, "middle", "mut", 11);
+}
+function renderEnsTable() {
+  const rows = DATA.ensemble, head = `<tr><th>dataset</th><th>raw 1 pass<br>acc</th><th>log-loss</th><th>ours 8-view<br>acc</th><th>log-loss</th><th>official n=1<br>acc</th><th>log-loss</th><th>official n=8<br>acc</th><th>log-loss</th></tr>`;
+  $("#ensTable").innerHTML = head + rows.map(r => { const ll = [r[2], r[4], r[6], r[8]], m = Math.min(...ll); return `<tr><td>${r[0]}</td>${[1, 3, 5, 7].map((j, k) => `<td>${r[j].toFixed(3)}</td><td class="${ll[k] === m ? "best" : ""}">${r[j + 1].toFixed(3)}</td>`).join("")}</tr>`; }).join("");
+}
+function drawReg() {
+  const G = DATA.regression, i = +$("#xq").value, xv = G.xq[i]; $("#oxq").textContent = xv.toFixed(2);
+  const W = 420, H = 280, l = 36, r = 12, t = 12, b = 30;
+  let svg = $("#regData"); svg.innerHTML = "";
+  const sx = v => l + (v + 3.2) / 6.4 * (W - l - r), sy = v => t + (1 - (v + 3) / 6) * (H - t - b);
+  [-2, 0, 2].forEach(v => { el("line", { x1: l, x2: W - r, y1: sy(v), y2: sy(v), stroke: css("--line") }, svg); axisText(svg, l - 6, sy(v) + 4, v, "end"); });
+  [-3, -2, -1, 0, 1, 2, 3].forEach(v => axisText(svg, sx(v), H - b + 16, v));
+  G.train.forEach(p => el("circle", { cx: sx(p[0]), cy: sy(p[1]), r: 1.8, fill: css("--muted"), "fill-opacity": .6 }, svg));
+  el("line", { x1: sx(xv), x2: sx(xv), y1: t, y2: H - b, stroke: css("--test"), "stroke-width": 2 }, svg);
+  el("circle", { cx: sx(xv), cy: sy(G.mean[i]), r: 4.5, fill: css("--surface"), stroke: css("--test"), "stroke-width": 2 }, svg);
+  axisText(svg, l + 4, H - 4, "x", "start");
+  svg = $("#regDens"); svg.innerHTML = "";
+  const dens = G.density[i], dmax = 2.4;
+  const dx = v => l + (v + 3.2) / 6.4 * (W - l - r), dy = v => H - b - Math.min(v, dmax) / dmax * (H - t - b);
+  [0, 1, 2].forEach(v => { el("line", { x1: l, x2: W - r, y1: dy(v), y2: dy(v), stroke: css("--line") }, svg); axisText(svg, l - 6, dy(v) + 4, v, "end"); });
+  [-3, -2, -1, 0, 1, 2, 3].forEach(v => axisText(svg, dx(v), H - b + 16, v));
+  el("polygon", { points: [`${dx(G.grid[0])},${dy(0)}`, ...G.grid.map((gx, k) => `${dx(gx)},${dy(dens[k])}`), `${dx(G.grid[G.grid.length - 1])},${dy(0)}`].join(" "), fill: css("--test"), "fill-opacity": .22, stroke: css("--test"), "stroke-width": 1.8 }, svg);
+  el("line", { x1: dx(G.mean[i]), x2: dx(G.mean[i]), y1: t, y2: H - b, stroke: css("--ink"), "stroke-dasharray": "4 4" }, svg);
+  axisText(svg, dx(G.mean[i]) + 4, t + 10, "mean", "start", "", 11);
+  axisText(svg, l + (W - l - r) / 2, H - 2, `y  (density at x = ${xv.toFixed(2)})`);
+}
+
+fetch("data.json").then(r => r.json()).then(d => {
+  DATA = d;
+  const draws = [drawLens, drawAttn, drawParams, drawBayes, drawTrain, renderEnsTable, drawReg];
+  draws.forEach(f => f()); redrawers.push(...draws);
+  // start on an interesting test row: the least confident one
+  const hard = () => DATA.attention.test.map((p, i) => [Math.abs(p[3] - .5), i]).sort((a, b) => a[0] - b[0])[0][1];
+  attnSel = 3; drawAttn();
+  $("#attn").addEventListener("click", attnClick);
+  $("#attnPrev").onclick = () => { attnSel = (attnSel + DATA.attention.test.length - 1) % DATA.attention.test.length; drawAttn(); };
+  $("#attnNext").onclick = () => { attnSel = (attnSel + 1) % DATA.attention.test.length; drawAttn(); };
+  $("#attnHard").onclick = () => { attnSel = hard(); drawAttn(); };
+  $("#xq").addEventListener("input", drawReg);
+}).catch(() => {
+  document.querySelectorAll("#lensCap,#attnInfo").forEach(e => e.textContent = "Couldn't load data.json. Open this page from the published link, or serve the visual/ folder with: python -m http.server");
+});
+})();
+</script>
