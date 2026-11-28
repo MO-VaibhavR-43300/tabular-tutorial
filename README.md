@@ -5,6 +5,8 @@ foundation model*](https://doi.org/10.1038/s41586-024-08328-6) (Nature 2025), wh
 rebuild each idea in the paper in our own code and check it against the model
 [Prior Labs released](https://github.com/PriorLabs/TabPFN).
 
+> **Interactive visual guide:** https://mo-vaibhavr-43300.github.io/tabular-tutorial/visual/
+
 > This is an independent educational project. It is not affiliated with or endorsed by
 > Prior Labs. All credit for TabPFN goes to the paper's authors; see
 > [Credits and citation](#credits-and-citation).
@@ -39,7 +41,8 @@ Each lesson is a `.py` file with `# %%` cells, so you can run it cell by cell
 `visual/index.html` is an interactive companion with one chapter per idea: the pipeline,
 a live prior generator, table → tokens, the attention rules in one block, real attention
 and per-block accuracy from the released weights, the parameter budget, pretraining,
-the ensemble and regression densities. To view it, run
+the ensemble and regression densities. Open it at
+https://mo-vaibhavr-43300.github.io/tabular-tutorial/visual/, or run it locally:
 `cd visual && python -m http.server` and open http://localhost:8000. Jump to a chapter
 with `#tokens`, `#prior`, `#block`, `#inside`, `#ensemble` or `#regression`.
 Regenerate its real-model data with `.venv/bin/python -m tfs.export_visual_data`.
