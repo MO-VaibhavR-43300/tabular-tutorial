@@ -54,8 +54,6 @@
 # (2) The posterior is under the *prior's* assumptions: if real data look nothing like the prior, "Bayes-optimal" is a statement about a world that is not ours. That is why Part 2 was about diversity.
 
 # %%
-import os
-import random
 import time
 import warnings
 
@@ -63,35 +61,35 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 import torch.nn.functional as Fn
+from jaxtyping import Float, Int
 from sklearn.datasets import load_breast_cancer, load_iris, load_wine
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
+from torch import Tensor, nn
 
-import tests   # tests.py also puts exercises/ on sys.path, which is what makes `import utils` work
-import utils
+import tests
+import tfs.prior
+from tfs import course
+from tfs.inference import forward_probs
 from tfs.model import Config, TabPFNFromScratch, count_params
 from tfs.train import pick_device, train
+from tfs.train_mini import MINI_CONFIG, load_mini
 
 warnings.filterwarnings("ignore")
 SEED = 0
-FULL_RUN = False          # False: short runs (3A 500 steps, 3B 600 steps, ~5 min on an M-series GPU). True: full-length (3A 1500, 3B 3000 steps, ~20 min)
-USE_MY_MODEL = False      # True: use YOUR Part 1 model (runs part1_architecture/exercises.py; finish Part 1 first)
-USE_MY_PRIOR = False      # True: pretrain on YOUR Part 2 prior (runs part2_prior/exercises.py; finish Part 2 first)
-USE_REFERENCE_SOLUTIONS_FOR_SWITCHES = False   # True: the switches load solutions.py instead of exercises.py (to try them without finishing Parts 1-2)
+FULL_RUN = (
+    False  # True: full-length training (3A 1500 + 3B 3000 steps, ~20 min) instead of short runs (500 + 600, ~5 min)
+)
+USE_MY_MODEL = False  # True: train YOUR Part 1 model (finish Part 1 first)
+USE_MY_PRIOR = False  # True: pretrain on YOUR Part 2 prior (finish Part 2 first)
+
 STEPS_A, STEPS_B = (1500, 3000) if FULL_RUN else (500, 600)
 DEV = pick_device()
-os.makedirs("figures", exist_ok=True)
-random.seed(SEED); np.random.seed(SEED); torch.manual_seed(SEED)
-print(f"device {DEV}; FULL_RUN={FULL_RUN} (3A {STEPS_A} steps, 3B {STEPS_B} steps)")
-
-if USE_MY_MODEL:
-    Model = utils.load_from_part("part1_architecture", "TabPFNFromScratch", use_solutions=USE_REFERENCE_SOLUTIONS_FOR_SWITCHES)
-    print("model: YOUR Part 1 TabPFNFromScratch" if not USE_REFERENCE_SOLUTIONS_FOR_SWITCHES else "model: Part 1 reference solutions")
-else:
-    Model = TabPFNFromScratch
-    print("model: reference tfs.model.TabPFNFromScratch")
+course.set_seed(SEED)
+Model = course.load_from_part("part1_architecture", "TabPFNFromScratch") if USE_MY_MODEL else TabPFNFromScratch
+print(f"device {DEV}; 3A {STEPS_A} steps, 3B {STEPS_B} steps; model class from {Model.__module__}")
 
 # %% [markdown]
 # ## 3.1 `densify_like_model`: align the targets with the model's class encoding
@@ -110,8 +108,9 @@ else:
 # *Failure modes:* (1) ranking among *all* labels (train + test) leaks which classes exist in the test set and mis-indexes when a class is missing from train; (2) forgetting to mask unseen test classes: the loss
 # then trains the network to predict classes it cannot know exist; (3) mutating `y_RB` in place.
 
+
 # %%
-def densify_like_model(y_RB, n_train):
+def densify_like_model(y_RB: Float[Tensor, "R B"], n_train: int) -> Int[Tensor, "R B"]:
     """Re-index targets like the model re-indexes its inputs; unseen test classes -> -100 (ignored by the loss)."""
     # EXERCISE
     # TODO: per column b: u = unique train labels; idx = rank of each label in u; seen = label occurs in u; unseen -> -100
@@ -150,14 +149,18 @@ tests.test_densify_like_model(densify_like_model)
 #
 # *Failure mode (the classic PFN bug):* passing the full `y` to the model leaks the answers: the loss goes to zero immediately and the model learns nothing. Our model physically cannot see `y` beyond `n_train` because you pass only `y[:n_train]`, which is the point of having `y_NB` in its signature.
 
+
 # %%
-def pfn_classification_loss(model, x, y, n_train):
+def pfn_classification_loss(
+    model: nn.Module, x: Float[Tensor, "R B C"], y: Float[Tensor, "R B"], n_train: int
+) -> Float[Tensor, ""]:
+    """Cross-entropy of the model's test-row predictions given the train rows (the PFN objective)."""
     # EXERCISE
     # TODO: logits = model(x, context labels only); targets = query part of densify_like_model(y, n_train); cross-entropy over all query rows, ignore -100
     raise NotImplementedError("3.2: implement pfn_classification_loss")
     # SOLUTION
-    logits = model(x, y[:n_train])                       # (M, B, n_out)
-    target = densify_like_model(y, n_train)[n_train:]    # (M, B)
+    logits = model(x, y[:n_train])  # (M, B, n_out)
+    target = densify_like_model(y, n_train)[n_train:]  # (M, B)
     return Fn.cross_entropy(logits.flatten(0, 1), target.flatten(), ignore_index=-100)
     # END
 
@@ -185,8 +188,11 @@ tests.test_pfn_classification_loss(pfn_classification_loss, Model)
 #
 # *Failure mode:* drawing one `(w, b)` for the whole batch trains a network to solve that one task (it would then match the posterior of a *different*, narrower prior).
 
+
 # %%
-def logreg_prior_batch(rng, B=64, dim=2, n_rows=64):
+def logreg_prior_batch(
+    rng: np.random.Generator, B: int = 64, dim: int = 2, n_rows: int = 64
+) -> tuple[Float[Tensor, "R B dim"], Float[Tensor, "R B"], int]:
     """One training batch. Returns x (R, B, dim), y (R, B), n_train."""
     # EXERCISE
     # TODO: n_train; x ~ N(0, I); per-dataset w ~ N(0, 2^2), b ~ N(0, 1); p = sigmoid(w.x + b); y ~ Bernoulli(p); return float32 tensors
@@ -194,7 +200,8 @@ def logreg_prior_batch(rng, B=64, dim=2, n_rows=64):
     # SOLUTION
     n_train = int(rng.integers(2, 40))
     x = rng.normal(0, 1, (n_rows, B, dim))
-    w = rng.normal(0, 2, (B, dim)); b = rng.normal(0, 1, B)
+    w = rng.normal(0, 2, (B, dim))
+    b = rng.normal(0, 1, B)
     p = 1 / (1 + np.exp(-((x * w).sum(-1) + b)))
     y = (rng.random((n_rows, B)) < p).astype(np.float32)
     return torch.tensor(x, dtype=torch.float32), torch.tensor(y), n_train
@@ -229,19 +236,29 @@ tests.test_logreg_prior_batch(logreg_prior_batch)
 # for confident wrong predictions: use `-np.logaddexp(0, -z)` for $\log\sigma(z)$ and `-np.logaddexp(0, z)` for $\log(1-\sigma(z))$; (3) weighting by the *posterior* instead of the likelihood double-counts the prior.
 # The tests check an empty training set (the answer is then the prior predictive, about 0.5 everywhere) and label-flip symmetry.
 
+
 # %%
-def exact_posterior_predictive(xtr, ytr, xte, S=200_000, seed=1, dim=2):
+def exact_posterior_predictive(
+    xtr: Float[np.ndarray, "N dim"],
+    ytr: Float[np.ndarray, " N"],
+    xte: Float[np.ndarray, "M dim"],
+    S: int = 200_000,
+    seed: int = 1,
+    dim: int = 2,
+) -> Float[np.ndarray, " M"]:
     """Importance sampling: draw phi from the prior, weight by the likelihood p(D|phi). Returns P(y*=1) of shape (M,)."""
     # EXERCISE
     # TODO: w ~ N(0, 2^2) (S, dim), b ~ N(0, 1) (S,); log-likelihood of the training set per sample (stable!); normalised weights; weighted mean of sigmoid on xte
     raise NotImplementedError("3.4: implement exact_posterior_predictive")
     # SOLUTION
     r = np.random.default_rng(seed)
-    w = r.normal(0, 2, (S, dim)); b = r.normal(0, 1, S)
-    logit_tr = xtr @ w.T + b                                     # (N, S)
+    w = r.normal(0, 2, (S, dim))
+    b = r.normal(0, 1, S)
+    logit_tr = xtr @ w.T + b  # (N, S)
     loglik = (ytr[:, None] * -np.logaddexp(0, -logit_tr) + (1 - ytr[:, None]) * -np.logaddexp(0, logit_tr)).sum(0)
-    wt = np.exp(loglik - loglik.max()); wt /= wt.sum()
-    return (1 / (1 + np.exp(-(xte @ w.T + b)))) @ wt              # (M,)
+    wt = np.exp(loglik - loglik.max())
+    wt /= wt.sum()
+    return (1 / (1 + np.exp(-(xte @ w.T + b)))) @ wt  # (M,)
     # END
 
 
@@ -297,44 +314,53 @@ tests.test_training_smoke(Model, pfn_classification_loss, logreg_prior_batch, tr
 # Which method is closer to Bayes at `n_train = 3`, and does that change by `n_train = 35`? Why would maximum likelihood be *far* from Bayes with 3 points? (Think: with 3 points the likelihood is maximised by an enormous `w`, i.e. perfectly confident predictions.)
 
 # %%
-random.seed(SEED); np.random.seed(SEED); torch.manual_seed(SEED)
+course.set_seed(SEED)
 rngA = np.random.default_rng(0)
 modelA = Model(Config(emsize=64, nlayers=4, nhead=4, n_out=2))
-print(f"Part A model: {count_params(modelA):,} params; training {STEPS_A} steps on the logistic-regression prior (batch of 64 datasets x 64 rows)")
-histA = train(modelA, lambda: logreg_prior_batch(rngA), steps=STEPS_A, lr=1e-3, device=DEV, log_every=max(1, STEPS_A // 5), loss_fn=pfn_classification_loss)
+print(
+    f"Part A model: {count_params(modelA):,} params; training {STEPS_A} steps on the logistic-regression prior (batch of 64 datasets x 64 rows)"
+)
+histA = train(
+    modelA,
+    lambda: logreg_prior_batch(rngA),
+    steps=STEPS_A,
+    lr=1e-3,
+    device=DEV,
+    log_every=max(1, STEPS_A // 5),
+    loss_fn=pfn_classification_loss,
+)
 
 # %%
-DIM = 2
 rng_eval = np.random.default_rng(123)
-rows = []
+results = []  # (n_train, mean |PFN - Bayes|, mean |MLE - Bayes|)
 for n_train in [3, 5, 10, 20, 35]:
     gaps_pfn, gaps_mle = [], []
-    for _ in range(20):
-        while True:   # keep tasks where both classes appear among the training rows
-            w = rng_eval.normal(0, 2, DIM); b = rng_eval.normal(0, 1)
-            x = rng_eval.normal(0, 1, (n_train + 200, DIM))
-            y = (rng_eval.random(len(x)) < 1 / (1 + np.exp(-(x @ w + b)))).astype(np.float32)
-            if len(np.unique(y[:n_train])) == 2:
-                break
+    while len(gaps_pfn) < 20:
+        x, y, _ = logreg_prior_batch(rng_eval, B=1, n_rows=n_train + 200)  # one fresh task from the same prior
+        x, y = x[:, 0].numpy(), y[:, 0].numpy()
         xtr, ytr, xte = x[:n_train], y[:n_train], x[n_train:]
+        if len(np.unique(ytr)) < 2:
+            continue  # the model can only predict classes that appear among the train rows
         p_bayes = exact_posterior_predictive(xtr, ytr, xte)
-        with torch.no_grad():
-            lg = modelA.eval()(torch.tensor(x, dtype=torch.float32, device=DEV)[:, None], torch.tensor(ytr, device=DEV)[:, None])[:, 0]
-        p_pfn = lg.softmax(-1)[:, 1].cpu().numpy()
-        gaps_pfn.append(np.abs(p_pfn - p_bayes).mean())
+        p_pfn = forward_probs(modelA, xtr, ytr, xte, n_classes=2, T=1.0)[:, 1]
         p_mle = LogisticRegression(C=1e4, max_iter=1000).fit(xtr, ytr).predict_proba(xte)[:, 1]
+        gaps_pfn.append(np.abs(p_pfn - p_bayes).mean())
         gaps_mle.append(np.abs(p_mle - p_bayes).mean())
-    rows.append((n_train, np.mean(gaps_pfn), np.mean(gaps_mle)))
+    results.append((n_train, np.mean(gaps_pfn), np.mean(gaps_mle)))
+
 print("\nmean |P(y=1) - exact Bayes|   (lower = closer to the true posterior predictive)")
 print(" n_train   PFN (ours)   max-likelihood logistic regression")
-for n, a, b_ in rows:
-    print(f"   {n:>3}     {a:.3f}        {b_:.3f}")
+for n_train, gap_pfn, gap_mle in results:
+    print(f"   {n_train:>3}     {gap_pfn:.3f}        {gap_mle:.3f}")
+n_trains, gaps_pfn, gaps_mle = zip(*results, strict=True)
 fig, ax = plt.subplots(figsize=(5.5, 3.8))
-ax.plot([r[0] for r in rows], [r[1] for r in rows], "o-", label="PFN (ours)")
-ax.plot([r[0] for r in rows], [r[2] for r in rows], "s-", label="max-likelihood logistic regression")
-ax.set_xlabel("training rows in context (n_train)"); ax.set_ylabel("mean |P(y=1) - Bayes| (probability units)")
-ax.set_title("Distance to the exact posterior predictive"); ax.legend(); fig.tight_layout()
-fig.savefig("figures/3_6_pfn_vs_bayes.png", dpi=120); plt.show()
+ax.plot(n_trains, gaps_pfn, "o-", label="PFN (ours)")
+ax.plot(n_trains, gaps_mle, "s-", label="max-likelihood logistic regression")
+ax.set_xlabel("training rows in context (n_train)")
+ax.set_ylabel("mean |P(y=1) - Bayes| (probability units)")
+ax.set_title("Distance to the exact posterior predictive")
+ax.legend()
+course.save_fig(fig, "3_6_pfn_vs_bayes")
 
 # %% [markdown]
 # **What to notice (compare with your guesses).** With few training points the maximum-likelihood fit is overconfident (it explains 3 points with a huge weight vector) and sits far from Bayes, while the PFN, which was never given a formula for the
@@ -356,16 +382,12 @@ fig.savefig("figures/3_6_pfn_vs_bayes.png", dpi=120); plt.show()
 # **Predict before you run:** accuracy of the 3000-step mini model on iris, wine, breast cancer? (It has seen ~96k synthetic datasets and zero real ones.) Will the short run be better or worse, and by how much? How close will the released model be to the forest?
 
 # %%
-if USE_MY_PRIOR:
-    get_batch = utils.load_from_part("part2_prior", "get_batch", use_solutions=USE_REFERENCE_SOLUTIONS_FOR_SWITCHES)
-    print("prior: YOUR Part 2 get_batch" if not USE_REFERENCE_SOLUTIONS_FOR_SWITCHES else "prior: Part 2 reference solutions")
-else:
-    from tfs.prior import get_batch
-    print("prior: reference tfs.prior.get_batch")
+get_batch = course.load_from_part("part2_prior", "get_batch") if USE_MY_PRIOR else tfs.prior.get_batch
+print(f"prior from {get_batch.__module__}")
 
-random.seed(SEED); np.random.seed(SEED); torch.manual_seed(SEED)
+course.set_seed(SEED)
 rngB = np.random.default_rng(1)
-cfgB = Config(emsize=96, nlayers=6, nhead=4, n_out=10)
+cfgB = Config(**MINI_CONFIG)  # the same small model as the shipped mini checkpoint
 modelB = Model(cfgB)
 REAL = {"iris": load_iris, "wine": load_wine, "breast_cancer": load_breast_cancer}
 SPLITS = {}
@@ -375,62 +397,63 @@ for name, loader in REAL.items():
     print(f"{name:14s} X {X.shape}, train {len(SPLITS[name][2])} / test {len(SPLITS[name][3])} (70/30, stratified)")
 
 
-def real_eval(model):
+def real_eval(model: nn.Module) -> dict[str, float]:
     """Accuracy of one forward pass on each real dataset's 30% test split."""
-    out, dev = {}, next(model.parameters()).device
     model.eval()
+    accuracy = {}
     for name, (Xtr, Xte, ytr, yte) in SPLITS.items():
-        with torch.no_grad():
-            lg = model(torch.tensor(np.concatenate([Xtr, Xte]), dtype=torch.float32, device=dev)[:, None],
-                       torch.tensor(ytr, dtype=torch.float32, device=dev)[:, None])[:, 0, :len(np.unique(yte))]
-        out[name] = float((lg.argmax(-1).cpu().numpy() == yte).mean())
-    return out
+        probs = forward_probs(model, Xtr, ytr, Xte, n_classes=len(np.unique(yte)))
+        accuracy[name] = float((probs.argmax(1) == yte).mean())
+    return accuracy
 
 
-def fmt_eval(model):
-    model.eval()
-    r = " ".join(f"{k}={v:.2f}" for k, v in real_eval(model).items())
+def fmt_eval(model: nn.Module) -> str:
+    """real_eval as a short string, for the training log (puts the model back in training mode)."""
+    line = " ".join(f"{name}={acc:.2f}" for name, acc in real_eval(model).items())
     model.train()
-    return r
+    return line
 
 
 print(f"\nPart B model: {count_params(modelB):,} params (released: 7.2M); training {STEPS_B} steps on the SCM prior")
 t = time.time()
-histB = train(modelB, lambda: get_batch(rngB, batch_size=32, n_rows=256, max_features=12), steps=STEPS_B, lr=5e-4,
-              device=DEV, log_every=max(1, STEPS_B // 6), eval_fn=fmt_eval, loss_fn=pfn_classification_loss)
+histB = train(
+    modelB,
+    lambda: get_batch(rngB, batch_size=32, n_rows=256, max_features=12),
+    steps=STEPS_B,
+    lr=5e-4,
+    device=DEV,
+    log_every=max(1, STEPS_B // 6),
+    eval_fn=fmt_eval,
+    loss_fn=pfn_classification_loss,
+)
 print(f"trained in {time.time() - t:.0f}s")
 fig, ax = plt.subplots(figsize=(6, 3.8))
-ax.plot(*zip(*histB), marker="o")
-ax.set_xlabel("training step"); ax.set_ylabel("held-out-row cross-entropy (nats, synthetic data)")
-ax.set_title("Pretraining on the SCM prior"); fig.tight_layout(); fig.savefig("figures/3_7_training_curve.png", dpi=120); plt.show()
+ax.plot(*zip(*histB, strict=True), marker="o")
+ax.set_xlabel("training step")
+ax.set_ylabel("held-out-row cross-entropy (nats, synthetic data)")
+ax.set_title("Pretraining on the SCM prior")
+course.save_fig(fig, "3_7_training_curve")
 
 # %%
-MINI = utils.WEIGHTS_DIR / "our_mini_tabpfn.pt"
-scores = {}
-if FULL_RUN:
-    scores["mini (this run, 3000 steps)"] = real_eval(modelB)
-else:
-    scores[f"yours ({STEPS_B} steps)"] = real_eval(modelB)
-    if MINI.exists():
-        mk = torch.load(MINI, map_location="cpu", weights_only=False)
-        mini = TabPFNFromScratch(Config(**mk["config"])); mini.load_state_dict(mk["state_dict"])
-        if mk.get("steps", 0) < 3000:
-            print(f"WARNING: weights/our_mini_tabpfn.pt was trained for only {mk.get('steps')} steps (expected 3000): re-run `make mini-checkpoint`.")
-        scores[f"mini ({mk.get('steps', 3000)} steps)"] = real_eval(mini.to(DEV))
-    else:
-        print("weights/our_mini_tabpfn.pt not found: run `make mini-checkpoint` (about 15 minutes on an M-series GPU) to add the 3000-step column.")
-ck = utils.load_ckpt()
-released = TabPFNFromScratch(utils.config_from_ckpt(ck)).load_official_checkpoint(ck["state_dict"]).to(DEV).eval()
-scores["released (7.2M)"] = real_eval(released)
-lr_s, rf_s = {}, {}
+scores = {f"yours ({STEPS_B} steps)": real_eval(modelB)}
+saved_mini = None if FULL_RUN else load_mini()
+if saved_mini is not None:
+    mini, steps = saved_mini
+    scores[f"mini ({steps} steps)"] = real_eval(mini.to(DEV))
+elif not FULL_RUN:
+    print(
+        "No weights/our_mini_tabpfn.pt yet: run `make mini-checkpoint` (~15 min on an M-series GPU) for the 3000-step column."
+    )
+scores["released (7.2M)"] = real_eval(course.released_model()[0].to(DEV))
+scores["logreg"], scores["RF"] = {}, {}
 for name, (Xtr, Xte, ytr, yte) in SPLITS.items():
-    sc = StandardScaler().fit(Xtr)
-    lr_s[name] = LogisticRegression(max_iter=2000).fit(sc.transform(Xtr), ytr).score(sc.transform(Xte), yte)
-    rf_s[name] = RandomForestClassifier(300, random_state=0).fit(Xtr, ytr).score(Xte, yte)
-scores["logreg"], scores["RF"] = lr_s, rf_s
-print(f"{'accuracy':15s}" + "".join(f"{k:>24s}" for k in scores))
+    scaler = StandardScaler().fit(Xtr)
+    logreg = LogisticRegression(max_iter=2000).fit(scaler.transform(Xtr), ytr)
+    scores["logreg"][name] = logreg.score(scaler.transform(Xte), yte)
+    scores["RF"][name] = RandomForestClassifier(300, random_state=0).fit(Xtr, ytr).score(Xte, yte)
+print(f"{'accuracy':15s}" + "".join(f"{column:>24s}" for column in scores))
 for name in SPLITS:
-    print(f"{name:15s}" + "".join(f"{v[name]:>24.3f}" for v in scores.values()))
+    print(f"{name:15s}" + "".join(f"{acc[name]:>24.3f}" for acc in scores.values()))
 
 # %% [markdown]
 # **What to notice.** A model with 13% of the released model's parameters, pretrained on synthetic data for 15 minutes and never shown a real table, is already a usable classifier from one forward pass; the released model, trained on ~130M datasets,

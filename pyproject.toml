@@ -12,6 +12,7 @@ dependencies = [
     "matplotlib",
     "pandas",
     "tabpfn",
+    "jaxtyping>=0.3.11",
 ]
 
 [dependency-groups]
@@ -23,6 +24,7 @@ dev = [
     "pre-commit",
     "ipykernel",
     "jupyter",
+    "beartype>=0.23.1",
 ]
 
 [tool.uv.sources]
@@ -37,20 +39,26 @@ packages = ["tfs"]
 
 [tool.ruff]
 line-length = 120
-extend-exclude = ["external", ".venv"]
+# archive/ keeps the original lessons as written; exercises.py / solutions.py are generated from master.py
+extend-exclude = ["external", ".venv", "archive", "exercises/*/exercises.py", "exercises/*/solutions.py", "*.ipynb"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "W"]
-ignore = ["E701", "E702", "E731", "E741", "E501"]
+select = ["E", "F", "W", "I", "B", "UP", "C4", "SIM", "RUF"]
+ignore = [
+    "E501",    # code layout is `ruff format`'s job; long lines left are markdown prose in master.py, reflowed when rendered
+    "C408",    # dict(a=1, b=2) reads well for keyword-heavy configs
+    "SIM108",  # a two-branch if/else is often clearer than a long conditional expression
+    "RUF001", "RUF002", "RUF003",  # ×, ±, Greek letters in text are intended
+    "F722",    # jaxtyping shape strings like Float[Tensor, "B R C"] are not forward references
+    "UP037",   # ...so never unquote them: `--fix` would turn "R *cols" into the expression R * cols
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["tfs", "tests"]  # each part's tests.py is local, like tfs
 
 [tool.ruff.lint.per-file-ignores]
-# generated/exercise files: stubs intentionally have unused args and star-free imports
-"exercises/**/exercises.py" = ["F841", "F401", "E402", "I001"]
-"exercises/**/solutions.py" = ["E402", "I001"]
-"exercises/**/master.py" = ["F841", "F401", "E402", "I001", "F821"]
-"exercises/**/*.ipynb" = ["F841", "F401", "E402", "I001"]
-"exercises/**/tests.py" = ["E402", "I001"]
-"archive/lesson_0*.py" = ["E402", "I001", "F401"]
+# a stub region raises NotImplementedError, so the solution after it is unreachable but must still be valid code
+"exercises/*/master.py" = ["F841"]
 
 [tool.pytest.ini_options]
 testpaths = ["exercises"]

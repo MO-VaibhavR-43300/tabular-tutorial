@@ -1,5 +1,6 @@
 """
-Shared helpers for the exercise tests (and for the notebooks' setup cells).
+Shared helpers for the exercises in exercises/: their tests and their notebooks' setup cells.
+Lives in the installed `tfs` package so every part can `from tfs import course` with no sys.path edits.
 
 Conventions
 -----------
@@ -8,26 +9,26 @@ Conventions
 * Every helper that needs the official `tabpfn` package degrades gracefully: `official_arch()`
   returns None if it cannot be imported, and tests print a skip message instead of failing.
 """
+
 from __future__ import annotations
 
 import functools
+import random
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
+import numpy as np
 import torch
+from jaxtyping import Float
+from torch import Tensor, nn
 
+if TYPE_CHECKING:
+    from matplotlib.figure import Figure
 
-def _headless_unless_notebook():
-    """Outside Jupyter/IPython, plt.show() would open blocking windows: draw to files only."""
-    try:
-        get_ipython  # noqa: B018 - defined as a builtin only inside IPython
-    except NameError:
-        import matplotlib
-        matplotlib.use("Agg")
-
-
-_headless_unless_notebook()
+    from tfs.model import Config, TabPFNFromScratch
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+EXERCISES_DIR = REPO_ROOT / "exercises"
 WEIGHTS_DIR = REPO_ROOT / "weights"
 CLF_CKPT = WEIGHTS_DIR / "tabpfn-v2-classifier.ckpt"
 REG_CKPT = WEIGHTS_DIR / "tabpfn-v2-regressor.ckpt"
@@ -36,15 +37,17 @@ REG_CKPT = WEIGHTS_DIR / "tabpfn-v2-regressor.ckpt"
 TABLE_CASES = [(7, 2), (4, 1), (1, 1), (20, 3)]
 
 
-def ok(msg):
+def ok(msg: str) -> None:
+    """Print a test's success message."""
     print(f"✅ {msg}")
 
 
-def skip(msg):
+def skip(msg: str) -> None:
+    """Print why a test was skipped."""
     print(f"⏭️  skipped: {msg}")
 
 
-def assert_close(a, b, atol, what="output"):
+def assert_close(a: Tensor, b: Tensor, atol: float, what: str = "output") -> None:
     """allclose with an error message that says how wrong we are and where."""
     assert a.shape == b.shape, f"{what}: shape {tuple(a.shape)} != expected {tuple(b.shape)}"
     err = (a - b).abs()
@@ -54,25 +57,77 @@ def assert_close(a, b, atol, what="output"):
     )
 
 
-@functools.lru_cache(maxsize=None)
-def load_ckpt(path=CLF_CKPT):
-    assert Path(path).exists(), (
-        f"{path} not found. Download the weights first: `.venv/bin/python lesson_00_get_and_inspect_release.py` "
-        "(or run Part 0)."
-    )
+@functools.cache
+def load_ckpt(path: Path = CLF_CKPT) -> dict[str, Any]:
+    """Load a TabPFN checkpoint (cached): {'state_dict': tensors, 'config': hyperparameters, ...}."""
+    if not Path(path).exists():
+        raise FileNotFoundError(f"{path} not found. Run Part 0 first: its first cell downloads the released weights.")
     return torch.load(path, map_location="cpu", weights_only=False)
 
 
-def config_from_ckpt(ck=None):
+def config_from_ckpt(ck: dict[str, Any] | None = None) -> Config:
     """tfs.model.Config with the hyperparameters stored in the released classifier checkpoint."""
     from tfs.model import Config
+
     c = (ck or load_ckpt())["config"]
-    return Config(emsize=c["emsize"], nlayers=c["nlayers"], nhead=c["nhead"],
-                  features_per_group=c["features_per_group"], n_out=c["max_num_classes"], is_classification=True)
+    return Config(
+        emsize=c["emsize"],
+        nlayers=c["nlayers"],
+        nhead=c["nhead"],
+        features_per_group=c["features_per_group"],
+        n_out=c["max_num_classes"],
+        is_classification=True,
+    )
 
 
-@functools.lru_cache(maxsize=None)
-def official_arch():
+def set_seed(seed: int = 0) -> None:
+    """Seed Python's, NumPy's and PyTorch's global random number generators."""
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+
+
+def _in_notebook() -> bool:
+    try:
+        from IPython import get_ipython
+    except ImportError:
+        return False
+    return get_ipython() is not None
+
+
+def save_fig(fig: Figure, name: str, dpi: int = 120) -> None:
+    """Lay out `fig`, save it as figures/<name>.png next to the running part, then show it inline
+    in Jupyter or close it in a plain script (where plt.show() would open a blocking window)."""
+    import matplotlib.pyplot as plt
+
+    out = Path("figures") / f"{name}.png"
+    out.parent.mkdir(exist_ok=True)
+    fig.tight_layout()
+    fig.savefig(out, dpi=dpi)
+    if _in_notebook():
+        plt.show()
+    else:
+        plt.close(fig)
+
+
+def released_model(kind: str = "classifier") -> tuple[TabPFNFromScratch, dict[str, Any]]:
+    """The released TabPFN v2 weights loaded into the reference tfs.model.TabPFNFromScratch (eval mode, CPU, float32).
+    Returns (model, checkpoint)."""
+    from tfs.model import Config, TabPFNFromScratch
+
+    if kind == "classifier":
+        ck = load_ckpt(CLF_CKPT)
+        cfg = config_from_ckpt(ck)
+    elif kind == "regressor":
+        ck = load_ckpt(REG_CKPT)
+        cfg = Config(n_out=ck["state_dict"]["criterion.borders"].numel() - 1, is_classification=False)
+    else:
+        raise ValueError(f"kind must be 'classifier' or 'regressor', got {kind!r}")
+    return TabPFNFromScratch(cfg).load_official_checkpoint(ck["state_dict"]).eval(), ck
+
+
+@functools.cache
+def official_arch() -> nn.Module | None:
     """Prior Labs' TabPFNV2 module with the released classifier weights (eval mode, float32), or None."""
     try:
         from tabpfn.architectures import tabpfn_v2 as official_mod
@@ -85,7 +140,7 @@ def official_arch():
     return net.eval()
 
 
-def randomise_(module, seed=0, std=0.15):
+def randomise_(module: nn.Module, seed: int = 0, std: float = 0.15) -> nn.Module:
     """Overwrite every parameter with N(0, std^2) noise.
 
     Freshly initialised TabPFN blocks have zero output projections (each block is the identity
@@ -98,25 +153,27 @@ def randomise_(module, seed=0, std=0.15):
     return module
 
 
-def make_test_table(R=120, N=80, C=7, B=2, n_classes=3, seed=0):
+def make_test_table(
+    R: int = 120, N: int = 80, C: int = 7, B: int = 2, n_classes: int = 3, seed: int = 0
+) -> tuple[Float[Tensor, "R B C"], Float[Tensor, "N B"]]:
     """A deliberately awkward table: a constant column, ~5% NaN, one +inf, one -inf, integer-ish labels.
 
     Returns x (R, B, C) float64 and y (N, B) float64 with labels in 0..n_classes-1.
     """
     g = torch.Generator().manual_seed(seed)
     x = torch.randn(R, B, C, generator=g, dtype=torch.float64)
-    x[:, :, min(3, C - 1)] = 1.0                                    # constant column -> must be dropped
+    x[:, :, min(3, C - 1)] = 1.0  # constant column -> must be dropped
     x[torch.rand(R, B, C, generator=g) < 0.05] = float("nan")
     x[5, 0, 0] = float("inf")
     x[6, -1, -1] = float("-inf")
     w = torch.randn(C, generator=g, dtype=torch.float64)
-    z = torch.nan_to_num(x[:N], posinf=0.0, neginf=0.0) @ w         # (N, B)
+    z = torch.nan_to_num(x[:N], posinf=0.0, neginf=0.0) @ w  # (N, B)
     cuts = torch.quantile(z.flatten(), torch.linspace(0, 1, n_classes + 1, dtype=torch.float64)[1:-1])
     y = torch.bucketize(z, cuts).to(torch.float64)
     return x, y
 
 
-def load_from_part(part_dir, name, use_solutions=False):
+def load_from_part(part_dir: str | Path, name: str, use_solutions: bool = False) -> Any:
     """Run `part_dir`'s exercises.py (YOUR code) or solutions.py (reference code) and return the object `name` from it.
 
     Used by the USE_MY_MODEL / USE_MY_PRIOR switches in Part 3. Costs a few seconds (the whole part
@@ -131,9 +188,11 @@ def load_from_part(part_dir, name, use_solutions=False):
 
     part = Path(part_dir)
     if not part.is_absolute():
-        part = (Path(__file__).resolve().parent / part).resolve()
+        part = (EXERCISES_DIR / part).resolve()
     script = part / ("solutions.py" if use_solutions else "exercises.py")
-    saved = dict(cwd=os.getcwd(), path=list(sys.path), tests=sys.modules.pop("tests", None), grad=torch.is_grad_enabled())
+    saved = dict(
+        cwd=os.getcwd(), path=list(sys.path), tests=sys.modules.pop("tests", None), grad=torch.is_grad_enabled()
+    )
     buf = io.StringIO()
     try:
         os.chdir(part)
@@ -143,14 +202,16 @@ def load_from_part(part_dir, name, use_solutions=False):
     except (NotImplementedError, AssertionError) as e:
         kind = "has an unimplemented exercise" if isinstance(e, NotImplementedError) else "has a failing test"
         raise RuntimeError(
-            f"❌ {script.relative_to(Path(__file__).resolve().parents[1])} {kind}: {type(e).__name__}: {e}\n"
+            f"❌ {script.relative_to(REPO_ROOT)} {kind}: {type(e).__name__}: {e}\n"
             f"   Finish {part.name} first (every test cell there must pass), or set the USE_MY_* switch to False "
-            "to use the reference implementation in tfs/.") from None
+            "to use the reference implementation in tfs/."
+        ) from None
     finally:
-        os.chdir(saved["cwd"]); sys.path[:] = saved["path"]
+        os.chdir(saved["cwd"])
+        sys.path[:] = saved["path"]
         sys.modules.pop("tests", None)
         if saved["tests"] is not None:
             sys.modules["tests"] = saved["tests"]
         torch.set_grad_enabled(saved["grad"])
-    print(f"loaded `{name}` from {script.relative_to(Path(__file__).resolve().parents[1])}")
+    print(f"loaded `{name}` from {script.relative_to(REPO_ROOT)}")
     return ns[name]

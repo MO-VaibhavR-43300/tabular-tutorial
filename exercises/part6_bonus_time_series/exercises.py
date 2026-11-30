@@ -27,36 +27,33 @@
 # - compare two cheap fixes, a recency window and a time feature, and reason about why each helps or doesn't.
 
 # %%
-import os
-import random
 import warnings
+from collections.abc import Callable
 
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
+from jaxtyping import Float, Int
 
 import tests
-import utils
+from tfs import course
 from tfs.bar_distribution import BarDistribution
-from tfs.model import Config, TabPFNFromScratch
+from tfs.inference import table_to_tensors
 
 warnings.filterwarnings("ignore")
 SEED = 0
-random.seed(SEED); np.random.seed(SEED); torch.manual_seed(SEED)
+course.set_seed(SEED)
 torch.set_grad_enabled(False)
-os.makedirs("figures", exist_ok=True)
 
-ck = utils.load_ckpt(utils.REG_CKPT)
+net, ck = course.released_model("regressor")
 borders = ck["state_dict"]["criterion.borders"].double()
 bd = BarDistribution(borders)
-net = TabPFNFromScratch(Config(n_out=5000, is_classification=False)).load_official_checkpoint(ck["state_dict"]).eval()
 
 
-def tabpfn_predict(Xtr, ytr, Xte):
+def tabpfn_predict(Xtr: np.ndarray, ytr: Float[np.ndarray, " N"], Xte: np.ndarray) -> Float[np.ndarray, " M"]:
     """One forward pass of the released regressor; returns the predictive mean in original units."""
     mu, sd = ytr.mean(), ytr.std() + 1e-12
-    x = torch.tensor(np.concatenate([Xtr, Xte]), dtype=torch.float32)[:, None]
-    y = torch.tensor((ytr - mu) / sd, dtype=torch.float32)[:, None]
+    x, y = table_to_tensors(Xtr, (ytr - mu) / sd, Xte)
     return bd.mean(net(x, y)[:, 0]).numpy() * sd + mu
 
 # %% [markdown]
@@ -68,11 +65,14 @@ def tabpfn_predict(Xtr, ytr, Xte):
 # deliberately higher than in real markets, so the effects are visible on 1200 rows.
 
 # %%
-def make_market(n=1200, d=4, seed=0):
+def make_market(
+    n: int = 1200, d: int = 4, seed: int = 0
+) -> tuple[Float[np.ndarray, "n d"], Float[np.ndarray, " n"], Float[np.ndarray, "n d"]]:
+    """A synthetic drifting market: returns = drifting beta . signals + Student-t noise, with a regime switch at day 800."""
     r = np.random.default_rng(seed)
     X = r.normal(0, 1, (n, d))
     beta = np.cumsum(r.normal(0, 0.05, (n, d)), 0) + r.normal(0, 0.5, d)
-    beta[800:, 0] *= -1                                     # regime switch
+    beta[800:, 0] *= -1  # regime switch
     y = (X * beta).sum(1) + 0.5 * r.standard_t(4, n)
     return X.astype(np.float32), y, beta
 
@@ -80,10 +80,16 @@ def make_market(n=1200, d=4, seed=0):
 X, y, beta = make_market()
 print(f"X {X.shape} {X.dtype}, y {y.shape}; beta path {beta.shape}")
 fig, ax = plt.subplots(1, 2, figsize=(12, 3.8))
-ax[0].plot(beta); ax[0].axvline(800, ls="--", c="k", lw=0.8)
-ax[0].set_xlabel("day"); ax[0].set_ylabel("coefficient β (return per unit signal)"); ax[0].set_title("Drifting true coefficients (regime switch at day 800)")
-ax[1].plot(y, lw=0.5); ax[1].set_xlabel("day"); ax[1].set_ylabel("next-day return (arbitrary units)"); ax[1].set_title("Target")
-fig.tight_layout(); fig.savefig("figures/b_market.png", dpi=120); plt.show()
+ax[0].plot(beta)
+ax[0].axvline(800, ls="--", c="k", lw=0.8)
+ax[0].set_xlabel("day")
+ax[0].set_ylabel("coefficient β (return per unit signal)")
+ax[0].set_title("Drifting true coefficients (regime switch at day 800)")
+ax[1].plot(y, lw=0.5)
+ax[1].set_xlabel("day")
+ax[1].set_ylabel("next-day return (arbitrary units)")
+ax[1].set_title("Target")
+course.save_fig(fig, "b_market")
 
 # %% [markdown]
 # ## B.1 Walk-forward evaluation
@@ -103,7 +109,14 @@ fig.tight_layout(); fig.savefig("figures/b_market.png", dpi=120); plt.show()
 # The only rule is that **no row at or after `t` is ever in the training set for a prediction at `t`**. The test checks it with a `predict_fn` that inspects what it was given.
 
 # %%
-def walk_forward(X, y, predict_fn, start, step, window=None):
+def walk_forward(
+    X: np.ndarray,
+    y: np.ndarray,
+    predict_fn: Callable[[np.ndarray, np.ndarray, np.ndarray], np.ndarray],
+    start: int,
+    step: int,
+    window: int | None = None,
+) -> tuple[np.ndarray, Int[np.ndarray, " n_test"]]:
     """Rolling-origin evaluation. Returns (pred (n_test,), idx (n_test,) int)."""
     raise NotImplementedError("B.1: implement walk_forward")
 
@@ -123,7 +136,8 @@ tests.test_walk_forward(walk_forward)
 # R² is out-of-sample `1 - SSE / SS_tot` on the same rows (days 400-1199) for every method. Walk-forward refits every 50 days.
 
 # %%
-def r2(pred, target):
+def r2(pred: Float[np.ndarray, " n"], target: Float[np.ndarray, " n"]) -> float:
+    """Out-of-sample R^2 = 1 - SSE / SS_tot."""
     return 1 - np.sum((pred - target) ** 2) / np.sum((target - target.mean()) ** 2)
 
 
@@ -132,7 +146,7 @@ eval_rows = np.arange(START, len(y))
 rng = np.random.default_rng(SEED)
 results = {}
 
-perm = rng.permutation(eval_rows)                     # (a) random split among the evaluation rows, context drawn from ALL days
+perm = rng.permutation(eval_rows)  # (a) random split among the evaluation rows, context drawn from ALL days
 test_rows = perm[: int(0.3 * len(perm))]
 train_rows = np.setdiff1d(np.arange(len(y)), test_rows)
 results["(a) random 70/30 split"] = r2(tabpfn_predict(X[train_rows], y[train_rows], X[test_rows]), y[test_rows])
@@ -144,7 +158,9 @@ results["(c) walk-forward, last 200 days"] = r2(p, y[i])
 Xt = np.hstack([X, np.arange(len(y), dtype=np.float32)[:, None] / len(y)])
 p, i = walk_forward(Xt, y, tabpfn_predict, START, STEP)
 results["(d) walk-forward, + time feature"] = r2(p, y[i])
-results["(e) random 70/30 split, + time feature"] = r2(tabpfn_predict(Xt[train_rows], y[train_rows], Xt[test_rows]), y[test_rows])
+results["(e) random 70/30 split, + time feature"] = r2(
+    tabpfn_predict(Xt[train_rows], y[train_rows], Xt[test_rows]), y[test_rows]
+)
 
 for k, v in results.items():
     print(f"{k:40s} R² = {v:.3f}")

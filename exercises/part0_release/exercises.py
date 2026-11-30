@@ -34,21 +34,21 @@
 # Shape letters: `E` embedding size, `H` heads, `F` features per group.
 
 # %%
-import os
-import random
 import urllib.request
+from typing import Any
 
 import matplotlib.pyplot as plt
 import numpy as np
-import torch
 from sklearn.datasets import load_breast_cancer
 from sklearn.model_selection import train_test_split
+from tabpfn import TabPFNClassifier
 
-import tests   # tests.py also puts exercises/ on sys.path, which is what makes `import utils` work
-import utils
+import tests
+from tfs import course
+from tfs import prior as P
 
 SEED = 0
-random.seed(SEED); np.random.seed(SEED); torch.manual_seed(SEED)
+course.set_seed(SEED)
 
 # %% [markdown]
 # ## 0.1 Get the weights and look inside (given)
@@ -61,19 +61,30 @@ random.seed(SEED); np.random.seed(SEED); torch.manual_seed(SEED)
 
 # %%
 MIRROR = "https://storage.googleapis.com/tabpfn-v2-model-files/05152025"
-utils.WEIGHTS_DIR.mkdir(exist_ok=True)
+course.WEIGHTS_DIR.mkdir(exist_ok=True)
 for name in ["tabpfn-v2-classifier.ckpt", "tabpfn-v2-regressor.ckpt"]:
-    path = utils.WEIGHTS_DIR / name
+    path = course.WEIGHTS_DIR / name
     if not path.exists():
         print("downloading", name)
         urllib.request.urlretrieve(f"{MIRROR}/{name}", path)
     print(f"{name}: {path.stat().st_size / 1e6:.1f} MB")
 
-ck = utils.load_ckpt()
+ck = course.load_ckpt()
 cfg = ck["config"]
 print("\ncheckpoint keys:", list(ck))
-for k in ["nlayers", "emsize", "nhead", "nhid_factor", "features_per_group", "max_num_classes", "seq_len",
-          "max_num_features", "batch_size", "multiquery_item_attention_for_test_set", "normalize_x"]:
+for k in [
+    "nlayers",
+    "emsize",
+    "nhead",
+    "nhid_factor",
+    "features_per_group",
+    "max_num_classes",
+    "seq_len",
+    "max_num_features",
+    "batch_size",
+    "multiquery_item_attention_for_test_set",
+    "normalize_x",
+]:
     print(f"  {k:40s} {cfg.get(k)}")
 
 # %% [markdown]
@@ -88,7 +99,7 @@ sd = ck["state_dict"]
 for k, v in sd.items():
     if ".layers." in k and ".layers.0." not in k:
         continue
-    print(f"  {k:68s} {str(tuple(v.shape)):>18s} {v.numel():>9,}")
+    print(f"  {k:68s} {tuple(v.shape)!s:>18s} {v.numel():>9,}")
 n_ckpt = sum(v.numel() for v in sd.values())
 print(f"  {'TOTAL':68s} {'':>18s} {n_ckpt:>9,}")
 
@@ -121,13 +132,13 @@ print(f"  {'TOTAL':68s} {'':>18s} {n_ckpt:>9,}")
 # real checkpoint: if you forget the biases of the head, you are off by exactly 778 parameters.
 
 # %%
-def params_per_block(E, nhid_factor):
+def params_per_block(E: int, nhid_factor: int) -> int:
     """Parameters in one block (no biases, no LayerNorm weights)."""
     # TODO: 2 attentions x 4 projections of E x E, plus the 2 MLP matrices E x (nhid_factor*E)
     raise NotImplementedError("0.2: implement params_per_block")
 
 
-def total_params(cfg):
+def total_params(cfg: dict[str, Any]) -> int:
     """Total parameters of the classifier, from the config dict only."""
     E, F, L = cfg["emsize"], cfg["features_per_group"], cfg["nlayers"]
     h, n_out = cfg["nhid_factor"] * E, cfg["max_num_classes"]
@@ -146,9 +157,13 @@ tests.test_total_params(total_params)
 # `E*h + h` and `h*n_out + n_out` where `h = nhid_factor*E`.
 
 # %%
-print(f"parameters of the released classifier, from the config alone: {total_params(cfg):,}   (checkpoint tensors: {n_ckpt:,})")
-print(f"  one block: {params_per_block(cfg['emsize'], cfg['nhid_factor']):,}   x {cfg['nlayers']} blocks = "
-      f"{100 * cfg['nlayers'] * params_per_block(cfg['emsize'], cfg['nhid_factor']) / total_params(cfg):.1f}% of the model")
+print(
+    f"parameters of the released classifier, from the config alone: {total_params(cfg):,}   (checkpoint tensors: {n_ckpt:,})"
+)
+print(
+    f"  one block: {params_per_block(cfg['emsize'], cfg['nhid_factor']):,}   x {cfg['nlayers']} blocks = "
+    f"{100 * cfg['nlayers'] * params_per_block(cfg['emsize'], cfg['nhid_factor']) / total_params(cfg):.1f}% of the model"
+)
 
 # %% [markdown]
 # That number (7,244,554) is the one Part 1 builds a model to match, and the split (almost everything in the blocks) is what
@@ -161,13 +176,13 @@ print(f"  one block: {params_per_block(cfg['emsize'], cfg['nhid_factor']):,}   x
 # Split: breast cancer, **70/30, stratified**, `random_state=0`.
 
 # %%
-from tabpfn import TabPFNClassifier
-
-random.seed(SEED); np.random.seed(SEED); torch.manual_seed(SEED)
+course.set_seed(SEED)
 X, y = load_breast_cancer(return_X_y=True)
 Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.3, random_state=0, stratify=y)
-print(f"X {X.shape} {X.dtype}; train {Xtr.shape}, test {Xte.shape}; 70/30 split, stratified; class balance {np.bincount(y) / len(y)}")
-clf = TabPFNClassifier(model_path=str(utils.CLF_CKPT), device="cpu", random_state=SEED)
+print(
+    f"X {X.shape} {X.dtype}; train {Xtr.shape}, test {Xte.shape}; 70/30 split, stratified; class balance {np.bincount(y) / len(y)}"
+)
+clf = TabPFNClassifier(model_path=str(course.CLF_CKPT), device="cpu", random_state=SEED)
 clf.fit(Xtr, ytr)
 print(f"official TabPFNClassifier on breast_cancer: accuracy {clf.score(Xte, yte):.3f}  (no training happened)")
 
@@ -178,18 +193,19 @@ print(f"official TabPFNClassifier on breast_cancer: accuracy {clf.score(Xte, yte
 # That generator was not released. In Part 2 you rebuild it. Here is one table from the reference version in `tfs/prior.py`, so you know what you are building toward: first two features, colour = class.
 
 # %%
-from tfs import prior as P
-
 rng = np.random.default_rng(SEED)
 D = P.sample_dataset(rng, n_rows=400, n_features=2, task="classification", n_classes=3)
-print(f"X {D['X'].shape} {D['X'].dtype}, y {D['y'].shape} classes {np.unique(D['y'])}, graph with {len(D['trace']['parents'])} nodes, "
-      f"edge kinds {sorted(set(v.split('[')[0] for v in D['trace']['edge_kinds'].values()))}")
-os.makedirs("figures", exist_ok=True)
+print(
+    f"X {D['X'].shape} {D['X'].dtype}, y {D['y'].shape} classes {np.unique(D['y'])}, graph with {len(D['trace']['parents'])} nodes, "
+    f"edge kinds {sorted({v.split('[')[0] for v in D['trace']['edge_kinds'].values()})}"
+)
 fig, ax = plt.subplots(figsize=(5, 4))
 sc = ax.scatter(D["X"][:, 0], D["X"][:, 1], c=D["y"], s=8, cmap="viridis")
-ax.set_xlabel("feature 0 (standardised units)"); ax.set_ylabel("feature 1 (standardised units)")
-ax.set_title("One synthetic dataset from the prior (colour = class)"); fig.colorbar(sc, label="class id")
-fig.tight_layout(); fig.savefig("figures/0_4_prior_sample.png", dpi=120); plt.show()
+ax.set_xlabel("feature 0 (standardised units)")
+ax.set_ylabel("feature 1 (standardised units)")
+ax.set_title("One synthetic dataset from the prior (colour = class)")
+fig.colorbar(sc, label="class id")
+course.save_fig(fig, "0_4_prior_sample")
 
 # %% [markdown]
 # Next: Part 1 rebuilds the network these weights belong to.

@@ -38,29 +38,30 @@
 # Reference code: `tfs/inference.py`.
 
 # %%
-import random
+import hashlib
 import time
 import warnings
+from collections.abc import Iterator
 
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
+from jaxtyping import Float, Int
 from sklearn.datasets import load_breast_cancer, load_iris, load_wine, make_classification
 from sklearn.metrics import accuracy_score, log_loss
 from sklearn.model_selection import train_test_split
+from torch import nn
 
 import tests
-import utils
+from tfs import course
 from tfs.inference import forward_probs, view_quantile_svd
-from tfs.model import TabPFNFromScratch
 
 warnings.filterwarnings("ignore")
 SEED = 0
-random.seed(SEED); np.random.seed(SEED); torch.manual_seed(SEED)
+course.set_seed(SEED)
 torch.set_grad_enabled(False)
 
-ck = utils.load_ckpt()
-net = TabPFNFromScratch(utils.config_from_ckpt(ck)).load_official_checkpoint(ck["state_dict"]).eval()
+net, _ = course.released_model()
 print("released classifier loaded into tfs.model.TabPFNFromScratch (float32, CPU)")
 
 # %% [markdown]
@@ -72,7 +73,9 @@ X, y = load_iris(return_X_y=True)
 Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.3, random_state=0, stratify=y)
 print(f"iris X {X.shape}; train {Xtr.shape}, test {Xte.shape} (70/30, stratified)")
 p = forward_probs(net, Xtr, ytr, Xte, 3)
-print(f"one pass: probs {p.shape}, rows sum to 1: {np.allclose(p.sum(1), 1)}, accuracy {accuracy_score(yte, p.argmax(1)):.3f}")
+print(
+    f"one pass: probs {p.shape}, rows sum to 1: {np.allclose(p.sum(1), 1)}, accuracy {accuracy_score(yte, p.argmax(1)):.3f}"
+)
 
 # %% [markdown]
 # ## 4.1 Clip outliers
@@ -88,8 +91,11 @@ print(f"one pass: probs {p.shape}, rows sum to 1: {np.allclose(p.sum(1), 1)}, ac
 # *Failure mode:* computing the statistics on train + test leaks test information into preprocessing. Here the leak would be
 # small, but the habit matters: every statistic TabPFN uses comes from the training rows.
 
+
 # %%
-def clip_outliers(Xtr, Xte, n_std=12.0):
+def clip_outliers(
+    Xtr: Float[np.ndarray, "N C"], Xte: Float[np.ndarray, "M C"], n_std: float = 12.0
+) -> tuple[Float[np.ndarray, "N C"], Float[np.ndarray, "M C"]]:
     """Returns (Xtr_clipped, Xte_clipped). Bounds from train rows only, NaN-aware. NaNs stay NaN."""
     # EXERCISE
     raise NotImplementedError("4.1: implement clip_outliers")
@@ -127,11 +133,9 @@ tests.test_clip_outliers(clip_outliers)
 # *Why not Python's `hash()`?* It is salted per process for strings/bytes (`PYTHONHASHSEED`), so the feature would change
 # between runs and your predictions would not be reproducible.
 
+
 # %%
-import hashlib  # noqa: E402
-
-
-def fingerprint(X):
+def fingerprint(X: Float[np.ndarray, "n C"]) -> Float[np.ndarray, "n 1"]:
     """(n, C) -> (n, 1) float in [0, 1), deterministic per row."""
     # EXERCISE
     raise NotImplementedError("4.2: implement fingerprint")
@@ -173,8 +177,16 @@ tests.test_fingerprint(fingerprint)
 # Before writing code: after renaming, original class `c` is called `perm[c]`. Which column of the network's output
 # holds its probability?
 
+
 # %%
-def forward_probs_class_shuffled(net, Xtr, ytr, Xte, n_classes, perm):
+def forward_probs_class_shuffled(
+    net: nn.Module,
+    Xtr: np.ndarray,
+    ytr: np.ndarray,
+    Xte: np.ndarray,
+    n_classes: int,
+    perm: Int[np.ndarray, " n_classes"],
+) -> Float[np.ndarray, "M n_classes"]:
     """One pass with classes renamed c -> perm[c]. Returns (M, n_classes), column c = P(original class c)."""
     # EXERCISE
     raise NotImplementedError("4.3: implement forward_probs_class_shuffled")
@@ -206,7 +218,9 @@ tests.test_class_shuffle(forward_probs_class_shuffled, net)
 # %%
 rng = np.random.default_rng(SEED)
 A, B = view_quantile_svd(Xtr, Xte, rng)
-print(f"raw iris train {Xtr.shape} -> view {A.shape}  (4 original + 4 quantiled + {A.shape[1] - 8} SVD components); test {B.shape}")
+print(
+    f"raw iris train {Xtr.shape} -> view {A.shape}  (4 original + 4 quantiled + {A.shape[1] - 8} SVD components); test {B.shape}"
+)
 
 # %% [markdown]
 # ## 4.5 Assemble the ensemble
@@ -229,9 +243,21 @@ print(f"raw iris train {Xtr.shape} -> view {A.shape}  (4 original + 4 quantiled 
 # in 4.6. The test checks two things: with everything off and one estimator you must reproduce a single forward pass on the
 # clipped data **exactly**, and with everything on your log-loss must be within 0.02 of the reference ensemble on iris and wine.
 
+
 # %%
-def ensemble_predict(net, Xtr, ytr, Xte, n_classes, n_estimators=8, seed=0, use_quantile_view=True,
-                     use_fingerprint=True, shuffle_features=True, shuffle_classes=True):
+def ensemble_predict(
+    net: nn.Module,
+    Xtr: np.ndarray,
+    ytr: np.ndarray,
+    Xte: np.ndarray,
+    n_classes: int,
+    n_estimators: int = 8,
+    seed: int = 0,
+    use_quantile_view: bool = True,
+    use_fingerprint: bool = True,
+    shuffle_features: bool = True,
+    shuffle_classes: bool = True,
+) -> Float[np.ndarray, "M n_classes"]:
     """Average of n_estimators passes over randomised views. Returns (M, n_classes) probabilities."""
     rng = np.random.default_rng(seed)
     # EXERCISE
@@ -271,13 +297,15 @@ tests.test_ensemble_predict(ensemble_predict, net)
 #
 # "official" is Prior Labs' `TabPFNClassifier` loading the **same checkpoint file**. Splits: 70/30, stratified, `random_state=0`.
 
+
 # %%
-def datasets():
+def datasets() -> Iterator[tuple[str, np.ndarray, np.ndarray]]:
+    """The comparison datasets: three clean sklearn tables and one messy synthetic one."""
     for name, loader in [("iris", load_iris), ("wine", load_wine), ("breast_cancer", load_breast_cancer)]:
         yield name, *loader(return_X_y=True)
     Xm, ym = make_classification(600, 20, n_informative=6, n_redundant=4, n_classes=3, flip_y=0.05, random_state=0)
-    Xm[:, 0] = np.round(Xm[:, 0])              # a discrete column
-    Xm[::7, 3] = Xm[::7, 3] * 50               # heavy outliers
+    Xm[:, 0] = np.round(Xm[:, 0])  # a discrete column
+    Xm[::7, 3] = Xm[::7, 3] * 50  # heavy outliers
     yield "synthetic_messy", Xm, ym
 
 
@@ -285,10 +313,11 @@ try:
     from tabpfn import TabPFNClassifier
 except Exception:
     TabPFNClassifier = None
-    utils.skip("tabpfn not importable: the official column will be empty")
+    course.skip("tabpfn not importable: the official column will be empty")
 
 
-def score(p, yte, K):
+def score(p: Float[np.ndarray, "M K"], yte: np.ndarray, K: int) -> str:
+    """'accuracy  log-loss' of probabilities p."""
     return f"{accuracy_score(yte, p.argmax(1)):.3f}  {log_loss(yte, np.clip(p, 1e-7, 1), labels=range(K)):.3f}"
 
 
@@ -297,9 +326,12 @@ for name, X, y in datasets():
     Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.3, random_state=0, stratify=y)
     K = len(np.unique(y))
     t = time.time()
-    cells = [score(forward_probs(net, Xtr, ytr, Xte, K), yte, K), score(ensemble_predict(net, Xtr, ytr, Xte, K), yte, K)]
+    cells = [
+        score(forward_probs(net, Xtr, ytr, Xte, K), yte, K),
+        score(ensemble_predict(net, Xtr, ytr, Xte, K), yte, K),
+    ]
     if TabPFNClassifier is not None:
-        clf = TabPFNClassifier(model_path=str(utils.CLF_CKPT), n_estimators=8, device="cpu", random_state=0)
+        clf = TabPFNClassifier(model_path=str(course.CLF_CKPT), n_estimators=8, device="cpu", random_state=0)
         cells.append(score(clf.fit(Xtr, ytr).predict_proba(Xte), yte, K))
     print(f"{name:16s} | " + " | ".join(f"{c:>13s}" for c in cells) + f"   ({time.time() - t:.0f}s)")
 
@@ -317,19 +349,26 @@ for name, X, y in datasets():
 # Turn off one ingredient at a time on the messy table and on breast cancer. **Predict before you run** which one costs the most log-loss.
 
 # %%
-ABLATIONS = {"all on": {}, "no quantile view": dict(use_quantile_view=False), "no fingerprint": dict(use_fingerprint=False),
-             "no feature shuffle": dict(shuffle_features=False), "no class shuffle": dict(shuffle_classes=False)}
-abl = {}
+ABLATIONS = {
+    "all on": {},
+    "no quantile view": dict(use_quantile_view=False),
+    "no fingerprint": dict(use_fingerprint=False),
+    "no feature shuffle": dict(shuffle_features=False),
+    "no class shuffle": dict(shuffle_classes=False),
+}
+logloss = {}  # dataset -> ablation -> log-loss
 for name, X, y in datasets():
     if name not in ("breast_cancer", "synthetic_messy"):
         continue
     Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.3, random_state=0, stratify=y)
     K = len(np.unique(y))
-    abl[name] = {a: log_loss(yte, np.clip(ensemble_predict(net, Xtr, ytr, Xte, K, **kw), 1e-7, 1), labels=range(K))
-                 for a, kw in ABLATIONS.items()}
-print(f"{'log-loss':20s}" + "".join(f"{n:>18s}" for n in abl))
-for a in ABLATIONS:
-    print(f"{a:20s}" + "".join(f"{abl[n][a]:>18.4f}" for n in abl))
+    logloss[name] = {}
+    for ablation, switches in ABLATIONS.items():
+        probs = ensemble_predict(net, Xtr, ytr, Xte, K, **switches)
+        logloss[name][ablation] = log_loss(yte, np.clip(probs, 1e-7, 1), labels=range(K))
+print(f"{'log-loss':20s}" + "".join(f"{name:>18s}" for name in logloss))
+for ablation in ABLATIONS:
+    print(f"{ablation:20s}" + "".join(f"{logloss[name][ablation]:>18.4f}" for name in logloss))
 
 # %% [markdown]
 # **What to notice.** On the messy table, feature shuffling is the ingredient that matters: without it the log-loss is clearly
@@ -348,19 +387,26 @@ for a in ABLATIONS:
 X, y = load_breast_cancer(return_X_y=True)
 Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.3, random_state=0, stratify=y)
 rng = np.random.default_rng(SEED)
-P_true = np.stack([forward_probs(net, Xtr[:, c], ytr, Xte[:, c], 2)[np.arange(len(yte)), yte]
-                   for c in (rng.permutation(X.shape[1]) for _ in range(8))])        # (8 orders, M)
-spread = P_true.std(0)
-print(f"P(true class) over 8 column orders: mean per-row std {spread.mean():.4f}, max {spread.max():.4f}; "
-      f"{(np.ptp((P_true > 0.5).astype(int), 0) > 0).sum()} of {len(yte)} test rows change their predicted class")
+p_true_class = []  # one row per column order: P(true class) for every test row
+for _ in range(8):
+    cols = rng.permutation(X.shape[1])
+    probs = forward_probs(net, Xtr[:, cols], ytr, Xte[:, cols], n_classes=2)
+    p_true_class.append(probs[np.arange(len(yte)), yte])
+p_true_class = np.stack(p_true_class)  # (8, M)
+spread = p_true_class.std(0)
+flips = ((p_true_class > 0.5).any(0) & (p_true_class < 0.5).any(0)).sum()  # right under one order, wrong under another
+print(
+    f"P(true class) over 8 column orders: mean per-row std {spread.mean():.4f}, max {spread.max():.4f}; "
+    f"{flips} of {len(yte)} test rows change their predicted class"
+)
 
 fig, ax = plt.subplots(figsize=(6, 4))
 ax.hist(spread, bins=30)
-ax.set_xlabel("std of P(true class) across 8 column orders (probability units)"); ax.set_ylabel("number of test rows")
-ax.set_title("Breast cancer: sensitivity to column order"); fig.tight_layout()
-import os  # noqa: E402
+ax.set_xlabel("std of P(true class) across 8 column orders (probability units)")
+ax.set_ylabel("number of test rows")
+ax.set_title("Breast cancer: sensitivity to column order")
 
-os.makedirs("figures", exist_ok=True); fig.savefig("figures/4_6_column_order.png", dpi=120); plt.show()
+course.save_fig(fig, "4_6_column_order")
 
 # %% [markdown]
 # **What to notice.** The released network is only *nearly* invariant to column order. Two things in Part 1 depend on order:
