@@ -8,7 +8,8 @@ numerically identical to Prior Labs' implementation (src/tabpfn/architectures/ta
 Shape letters used in variable names (same convention as the official code):
     R = rows (train + test)       N = train rows ("context")     M = test rows
     B = batch of datasets         C = feature columns            G = feature groups
-    F = features per group (2)    E = embedding size (192)       H = heads (6), D = head dim (32)
+    T = tokens per row (G + 1)    F = features per group (2)     E = embedding size (192)
+    H = heads (6), D = head dim (32)
 
 The whole model in one picture
 ------------------------------
@@ -67,53 +68,54 @@ def nan_inf_indicator(x: Float[Tensor, "*shape"]) -> Float[Tensor, "*shape"]:
     ).to(x.dtype)
 
 
+def impute(x: Float[Tensor, "R ..."], n_train: int) -> tuple[Float[Tensor, "R ..."], Float[Tensor, "R ..."]]:
+    """Replace NaN/inf by the column's mean over its finite TRAIN values. Also returns the flags, taken before."""
+    flags = nan_inf_indicator(x)
+    train = x[:n_train]
+    finite = torch.isfinite(train)
+    mean = torch.where(finite, train, 0).sum(0) / finite.sum(0).clamp(min=1)
+    return torch.where(torch.isfinite(x), x, mean), flags
+
+
+def standardise(x: Float[Tensor, "R ..."], n_train: int) -> Float[Tensor, "R ..."]:
+    """Zero mean, unit (unbiased) std per column, both measured on the TRAIN rows only."""
+    train = x[:n_train]
+    std = train.std(0) if n_train > 1 else torch.ones_like(train[0])
+    std = std.masked_fill(std == 0, 1)
+    return (x - train.mean(0)) / (std + torch.finfo(x.dtype).eps)  # the official code adds eps too
+
+
 def nonconstant_mask(x: Float[Tensor, "R ..."]) -> Bool[Tensor, "..."]:
     """True where a column is NOT constant over all rows (train + test)."""
-    return (x[1:] == x[0]).sum(0) != (x.shape[0] - 1)
+    return ~(x[1:] == x[0]).all(0)
 
 
-def mean_over_finite_train(x: Float[Tensor, "R ..."], n_train: int) -> Float[Tensor, "..."]:
-    """Per-column mean of the finite training values (used to impute NaN/inf)."""
-    xt = x[:n_train]
-    ok = torch.isfinite(xt)
-    return torch.where(ok, xt, 0).sum(0) / ok.sum(0).clamp(min=1)
+def group_features(x_RBC: Float[Tensor, "R B C"], F: int) -> Float[Tensor, "R B G F"]:
+    """Official detail: zero-pad C to a multiple of F, cut into groups of F, and inside each group
+    move the non-constant columns to the front and zero the constant ones."""
+    x = Fn.pad(x_RBC, (0, -x_RBC.shape[-1] % F))
+    x = einops.rearrange(x, "r b (g f) -> r b g f", f=F)
+    keep = nonconstant_mask(x)  # (B, G, F)
+    order = torch.argsort((~keep).to(torch.int8), dim=-1, stable=True)  # non-constant first
+    x = torch.gather(x, -1, order[None].expand_as(x))
+    slot_used = torch.arange(F, device=x.device) < keep.sum(-1, keepdim=True)  # the first n_keep slots
+    return torch.where(slot_used, x, 0.0)
+
+
+def rescale_groups(x: Float[Tensor, "R B G F"], F: int) -> Float[Tensor, "R B G F"]:
+    """Official detail: a group with only `used` live columns is scaled by sqrt(F / used), so every
+    token carries the same energy; constant columns are zeroed."""
+    keep = nonconstant_mask(x)
+    used = keep.sum(-1, keepdim=True).clamp(min=1)
+    return torch.where(keep, x * torch.sqrt(F / used), 0.0)
 
 
 def encode_features(x_RBC: Float[Tensor, "R B C"], n_train: int, F: int) -> Float[Tensor, "R B G twoF"]:
-    """Raw table -> one vector of [F standardised values, F NaN/inf flags] per (row, dataset, feature group).
-
-    Args:
-        x_RBC: all rows of B tables, the n_train train rows first.
-        n_train: number of train rows; every statistic is computed on these only.
-        F: features per group (2 in TabPFN v2).
-
-    Returns:
-        For each of the G = ceil(C / F) feature groups: F standardised values, then their F NaN/inf flags.
-    """
-    C = x_RBC.shape[-1]
-    x = Fn.pad(x_RBC, (0, -C % F))  # a) pad with zero columns
-    x = einops.rearrange(x, "r b (g f) -> r b g f", f=F)
-
-    keep = nonconstant_mask(x)  # b) (B, G, F)
-    order = torch.argsort((~keep).to(torch.int8), dim=-1, stable=True)  # non-constant first
-    x = torch.gather(x, -1, order[None].expand_as(x))
-    n_keep = keep.sum(-1, keepdim=True)  # (B, G, 1)
-    slot_used = torch.arange(F, device=x.device) < n_keep  # first n_keep slots
-    x = torch.where(slot_used[None], x, torch.zeros_like(x))
-    flags = nan_inf_indicator(x)  # c)
-    mu = mean_over_finite_train(x, n_train)
-    x = torch.where(torch.isfinite(x), x, mu.expand_as(x))
-
-    m = x[:n_train].mean(0)  # d)
-    s = x[:n_train].std(0, correction=1) if n_train > 1 else torch.ones_like(m)
-    s = torch.where(s == 0, torch.ones_like(s), s)
-    x = (x - m) / (s + torch.finfo(s.dtype).eps)
-
-    keep2 = nonconstant_mask(x)  # e)
-    used = keep2.sum(-1, keepdim=True).clamp(min=1)
-    x = x * torch.sqrt(F / used)
-    x = torch.where(keep2[None], x, torch.zeros_like(x))
-
+    """Raw table -> [F standardised values, F NaN/inf flags] per (row, dataset, feature group).
+    Every statistic comes from the n_train train rows (which come first)."""
+    x = group_features(x_RBC, F)
+    x, flags = impute(x, n_train)
+    x = rescale_groups(standardise(x, n_train), F)
     return torch.cat([x, flags], -1)
 
 
@@ -124,16 +126,12 @@ def encode_targets(y_NB: Float[Tensor, "N B"], R: int, is_classification: bool) 
     For classification the labels are re-indexed to 0..K-1 by rank among the train labels.
     """
     N, B = y_NB.shape
-    pad = torch.full((R - N, B), float("nan"), dtype=y_NB.dtype, device=y_NB.device)
-    y = torch.cat([y_NB, pad], 0)[..., None]
-    flags = nan_inf_indicator(y)
-    mu = mean_over_finite_train(y, N)
-    y = torch.where(torch.isfinite(y), y, mu.expand_as(y))
+    y = Fn.pad(y_NB, (0, 0, 0, R - N), value=float("nan"))  # test labels are "missing"
+    y, flags = impute(y, N)
     if is_classification:
-        for b in range(B):
-            u = torch.unique(y[:N, b])
-            y[:, b] = (y[:, b, :, None] > u).sum(-1).to(y.dtype)
-    return torch.cat([y, flags], -1)
+        for b in range(B):  # datasets can have different label sets
+            y[:, b] = torch.searchsorted(torch.unique(y[:N, b]), y[:, b].contiguous())
+    return torch.stack([y, flags], -1)
 
 
 # =====================================================================================
@@ -171,7 +169,7 @@ class FeatureAttention(MultiHeadAttention):
     """Step 1 of a block: within ONE row, every column-token attends to every other
     (including the label token). Rows are independent -> rows go into the batch dim."""
 
-    def forward(self, x: Float[Tensor, "batch C E"]) -> Float[Tensor, "batch C E"]:
+    def forward(self, x: Float[Tensor, "batch T E"]) -> Float[Tensor, "batch T E"]:
         """`batch` = B*R: every row of every table, each attended over independently."""
         q, k, v = self.split(self.Wq(x)), self.split(self.Wk(x)), self.split(self.Wv(x))
         return self.Wo(self.attend(q, k, v))
@@ -188,7 +186,7 @@ class ItemAttention(MultiHeadAttention):
     """
 
     def forward(self, x: Float[Tensor, "batch R E"], N: int) -> Float[Tensor, "batch R E"]:
-        """`batch` = B*C: every column of every table; the first N of the R rows are train rows."""
+        """`batch` = B*T: every token column of every table; the first N of the R rows are train rows."""
         q = self.split(self.Wq(x))
         k, v = self.split(self.Wk(x[:, :N])), self.split(self.Wv(x[:, :N]))
         out_train = self.attend(q[:, :N], k, v)
@@ -212,13 +210,13 @@ class Block(nn.Module):
             nn.init.zeros_(att.Wo.weight)
         nn.init.zeros_(self.mlp[2].weight)
 
-    def forward(self, x: Float[Tensor, "B R C E"], N: int) -> Float[Tensor, "B R C E"]:
+    def forward(self, x: Float[Tensor, "B R T E"], N: int) -> Float[Tensor, "B R T E"]:
         B = x.shape[0]
-        rows = einops.rearrange(x, "b r c e -> (b r) c e")
-        x = einops.rearrange(self.ln1(rows + self.feat_attn(rows)), "(b r) c e -> b r c e", b=B)
+        rows = einops.rearrange(x, "b r t e -> (b r) t e")
+        x = einops.rearrange(self.ln1(rows + self.feat_attn(rows)), "(b r) t e -> b r t e", b=B)
 
-        cols = einops.rearrange(x, "b r c e -> (b c) r e")
-        x = einops.rearrange(self.ln2(cols + self.item_attn(cols, N)), "(b c) r e -> b r c e", b=B)
+        cols = einops.rearrange(x, "b r t e -> (b t) r e")
+        x = einops.rearrange(self.ln2(cols + self.item_attn(cols, N)), "(b t) r e -> b r t e", b=B)
 
         return self.ln3(x + self.mlp(x))
 
@@ -246,22 +244,23 @@ class TabPFNFromScratch(nn.Module):
         r = torch.randn((G, self.cfg.emsize // 4), generator=g, dtype=dtype).to(device)
         return self.col_embed(r)
 
-    def forward(self, x_RBC: Float[Tensor, "R B C"], y_NB: Float[Tensor, "N B"]) -> Float[Tensor, "M B n_out"]:
-        """Logits for the M = R - N test rows.
+    def embed(self, x_RBC: Float[Tensor, "R B C"], y_NB: Float[Tensor, "N B"]) -> Float[Tensor, "B R T E"]:
+        """The token grid: G feature tokens (+ column identity) and the label token LAST, per row.
 
         Args:
             x_RBC: all rows of B tables, the N train rows first.
             y_NB: the train labels.
         """
-        R = x_RBC.shape[0]
-        N = y_NB.shape[0]
-        xe = encode_features(x_RBC, N, self.cfg.features_per_group)
-        tok_x = einops.rearrange(self.x_embed(xe), "r b g e -> b r g e")
-        tok_x = tok_x + self.column_identity(xe.shape[2], x_RBC.device, tok_x.dtype)
-        ye = encode_targets(y_NB, R, self.cfg.is_classification)
-        tok_y = einops.rearrange(self.y_embed(ye), "r b e -> b r 1 e")
+        R, N = x_RBC.shape[0], y_NB.shape[0]
+        tok_x = self.x_embed(encode_features(x_RBC, N, self.cfg.features_per_group))  # (R, B, G, E)
+        tok_x = tok_x + self.column_identity(tok_x.shape[2], x_RBC.device, tok_x.dtype)
+        tok_y = self.y_embed(encode_targets(y_NB, R, self.cfg.is_classification))[:, :, None]  # (R, B, 1, E)
+        return einops.rearrange(torch.cat([tok_x, tok_y], dim=2), "r b t e -> b r t e")
 
-        h = torch.cat([tok_x, tok_y], dim=2)  # the label token is the last column
+    def forward(self, x_RBC: Float[Tensor, "R B C"], y_NB: Float[Tensor, "N B"]) -> Float[Tensor, "M B n_out"]:
+        """Logits for the M = R - N test rows: embed, run the blocks, decode the test rows' label tokens."""
+        N = y_NB.shape[0]
+        h = self.embed(x_RBC, y_NB)
         for block in self.blocks:
             h = block(h, N)
         return einops.rearrange(self.head(h[:, N:, -1]), "b m o -> m b o")
@@ -290,16 +289,28 @@ class TabPFNFromScratch(nn.Module):
                     sd[pre + "mlp.2.weight"] = v
                 else:
                     name = "feat_attn" if "between_features" in rest else "item_attn"
-                    if rest.endswith("_w_qkv"):  # (3, H, D, E): q, k, v stacked
-                        qkv = einops.rearrange(v, "three h d e -> three (h d) e")
-                        for w, mat in zip("qkv", qkv, strict=True):
+                    if rest.endswith("_w_qkv"):
+                        for w, mat in zip("qkv", split_qkv(v), strict=True):
                             sd[f"{pre}{name}.W{w}.weight"] = mat
-                    else:  # _w_out: (H, D, E) -> (E, H*D)
-                        sd[f"{pre}{name}.Wo.weight"] = einops.rearrange(v, "h d e -> e (h d)")
+                    else:
+                        sd[f"{pre}{name}.Wo.weight"] = fold_w_out(v)
             else:
                 raise KeyError(f"unexpected key {k}")
         self.load_state_dict(sd, strict=True)
         return self
+
+
+def split_qkv(
+    w_qkv: Float[Tensor, "3 H D E"],
+) -> tuple[Float[Tensor, "E E"], Float[Tensor, "E E"], Float[Tensor, "E E"]]:
+    """The fused official Q/K/V weight -> Wq, Wk, Wv in nn.Linear layout (out_features, in_features)."""
+    wq, wk, wv = einops.rearrange(w_qkv, "three h d e -> three (h d) e")
+    return wq, wk, wv
+
+
+def fold_w_out(w_out: Float[Tensor, "H D E"]) -> Float[Tensor, "E E"]:
+    """The official output projection -> Wo in nn.Linear layout (out_features=E, in_features=H*D)."""
+    return einops.rearrange(w_out, "h d e -> e (h d)")
 
 
 def count_params(model: nn.Module) -> int:

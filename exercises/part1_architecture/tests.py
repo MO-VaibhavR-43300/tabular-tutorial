@@ -47,6 +47,52 @@ def test_nan_inf_indicator(fn):
 
 
 @torch.no_grad()
+def test_impute(fn):
+    x, _ = course.make_test_table(R=40, N=30, C=5, B=2)  # has NaN, +inf, -inf cells
+    x[0, 0, 1] = float("nan")  # a NaN in a TRAIN row
+    x0 = x.clone()
+    out, flags = fn(x, 30)
+    assert torch.allclose(x, x0, rtol=0, atol=0, equal_nan=True), "impute modified its input in place"
+    assert out.shape == x.shape and flags.shape == x.shape, f"expected two {tuple(x.shape)} tensors"
+    assert torch.equal(flags, ref.nan_inf_indicator(x)), (
+        "flags differ from nan_inf_indicator(x): take them BEFORE imputing (afterwards every flag would be 0)"
+    )
+    assert torch.isfinite(out).all(), "output still contains NaN/inf"
+    want, _ = ref.impute(x, 30)
+    assert_close(out, want, 1e-12, "impute")
+    x2 = x.clone()
+    x2[35, 0, 1] = 1e6  # a finite TEST value in the same column
+    assert out[0, 0, 1] == fn(x2, 30)[0][0, 0, 1], "the imputed value changed with a TEST cell: use the train rows only"
+    allnan = torch.full((6, 1), float("nan"), dtype=F64)
+    assert torch.equal(fn(allnan, 4)[0], torch.zeros(6, 1, dtype=F64)), "a column with no finite train value -> 0"
+    ok("1.2a impute: flags taken first, train-mean imputation, no test leakage")
+
+
+@torch.no_grad()
+def test_standardise(fn):
+    x = torch.randn(50, 3, 4, generator=torch.Generator().manual_seed(11), dtype=F64) * 5 + 2
+    x[:, 0, 1] = 7.0  # constant column
+    x[:30, 1, 2] = -1.0  # constant over the train rows only
+    out = fn(x.clone(), 30)
+    assert out.shape == x.shape, f"expected {tuple(x.shape)}, got {tuple(out.shape)}"
+    assert torch.isfinite(out).all(), "NaN/inf in the output: a zero train std must become 1"
+    assert_close(out, ref.standardise(x, 30), 1e-12, "standardise")
+    live = out[:30, 2]
+    assert live.mean(0).abs().max() < 1e-9 and (live.std(0) - 1).abs().max() < 1e-6, (
+        "train rows should have mean 0 and (unbiased) std 1"
+    )
+    x2 = x.clone()
+    x2[40] += 100
+    assert torch.equal(fn(x2, 30)[:30], out[:30]), (
+        "train rows changed when only a TEST row changed: use train stats only"
+    )
+    one = fn(x.clone(), 1)
+    assert torch.isfinite(one).all(), "with n_train=1 the sample std is NaN: use std = 1"
+    assert_close(one, ref.standardise(x, 1), 1e-12, "standardise with n_train=1")
+    ok("1.2b standardise: train mean/std only, constant columns and n_train=1 handled")
+
+
+@torch.no_grad()
 def test_encode_features(fn):
     for C, B in course.TABLE_CASES:
         x, _ = course.make_test_table(R=120, N=80, C=C, B=B)
@@ -83,7 +129,7 @@ def test_encode_features(fn):
     assert torch.isfinite(out).all(), "with n_train=1 the sample std is NaN: use std = 1 when n_train <= 1"
     assert_close(out, ref.encode_features(x.clone(), 1, 2), 1e-12, "encode_features with n_train=1")
     ok(
-        "1.2 encode_features: matches the reference on NaN/inf, constant and train-constant columns, odd C, B>1, n_train=1"
+        "1.2c encode_features (given + yours): matches the reference on NaN/inf, constant and train-constant columns, odd C, B>1, n_train=1"
     )
 
 
@@ -215,19 +261,27 @@ def test_model(cls):
     assert_close(user.column_identity(5, "cpu", F64), ci, 0, "column_identity must be deterministic (fixed seed)")
     for C, B in course.TABLE_CASES:
         x, y = course.make_test_table(R=120, N=80, C=C, B=B)
+        G = -(-C // cfg.features_per_group)
+        grid = user.embed(x, y)
+        assert grid.shape == (B, 120, G + 1, 32), (
+            f"C={C}, B={B}: embed should give (B, R, T, E) = {(B, 120, G + 1, 32)}, got {tuple(grid.shape)}"
+        )
+        assert_close(grid, want.embed(x, y), 1e-12, f"embed(C={C}, B={B})")
         out = user(x, y)
         assert out.shape == (40, B, 5), (
             f"C={C}, B={B}: expected logits (M, B, n_out) = (40, {B}, 5), got {tuple(out.shape)}"
         )
         assert_close(out, want(x, y), 1e-9, f"forward(C={C}, B={B})")
-    ok("1.8 TabPFNFromScratch: column identities and logits match the reference (NaN/inf, constant column, odd C, B>1)")
+    ok(
+        "1.8 TabPFNFromScratch: column identities, token grid and logits match the reference (NaN/inf, constant column, odd C, B>1)"
+    )
 
 
 @torch.no_grad()
 def test_split_qkv(fn):
     H, D, E = 6, 8, 48
     w = torch.randn(3, H, D, E, generator=torch.Generator().manual_seed(7), dtype=F64)
-    mats = fn(w, H, D)
+    mats = fn(w)
     assert len(mats) == 3 and all(m.shape == (H * D, E) for m in mats), f"expected three ({H * D}, {E}) matrices"
     x = torch.randn(5, E, generator=torch.Generator().manual_seed(8), dtype=F64)
     for j, m in enumerate(mats):
@@ -241,7 +295,7 @@ def test_split_qkv(fn):
 def test_fold_w_out(fn):
     H, D, E = 6, 8, 48
     w = torch.randn(H, D, E, generator=torch.Generator().manual_seed(9), dtype=F64)
-    m = fn(w, H, D)
+    m = fn(w)
     assert m.shape == (E, H * D), f"expected nn.Linear layout (out, in) = ({E}, {H * D}), got {tuple(m.shape)}"
     heads = torch.randn(5, H, D, generator=torch.Generator().manual_seed(10), dtype=F64)
     official = torch.einsum("...hd,hde->...e", heads, w)
