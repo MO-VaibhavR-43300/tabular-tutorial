@@ -64,9 +64,11 @@ Part 3 trains for about 4 minutes by default and compares against a mini model p
 steps. Create it once with `make mini-checkpoint` (about 15 minutes on MPS); set `FULL_RUN = True` in
 Part 3 to run everything at full length.
 
-**Maintainers:** edit only `master.py` in each part, then `make build`. `make check` regenerates nothing;
+**Maintainers:** edit only `master.py` in each part, then `make format build`. `make check` regenerates nothing;
 it fails if a generated file is stale, if any solution fails its tests, or if ruff complains. The
 marker grammar is documented at the top of `exercises/build.py`.
+Code conventions (as in ARENA): tensor arguments carry `jaxtyping` shape annotations such as
+`Float[Tensor, "B R C E"]`, axis bookkeeping uses `einops`, and `make format` applies `ruff`.
 
 The original read-through lessons (complete code, no exercises) are kept in `archive/`; run them from
 the repo root, e.g. `.venv/bin/python archive/lesson_02_architecture_from_scratch.py`.

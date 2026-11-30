@@ -47,24 +47,33 @@
 # Conventions: `rng` is always a `numpy.random.Generator`; `n` rows, `d` = width of each node's vector (2 to 6 numbers per node, so one node can supply several columns).
 
 # %%
-import os
-import random
 import warnings
+from typing import Any
 
 import matplotlib.pyplot as plt
 import numpy as np
+import torch
+from jaxtyping import Float, Int
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import cross_val_score
+from torch import Tensor
 
-import tests   # tests.py also puts exercises/ on sys.path, which is what makes `import utils` work
-import utils  # noqa: F401 - also switches matplotlib to a headless backend outside Jupyter
-from tfs.prior import kumaraswamy_warp, quantise, sample_knobs, standardise   # post-processing + knobs are GIVEN
+import tests
+from tfs import course
+from tfs.prior import (  # post-processing + knobs are GIVEN
+    Cell,
+    Edge,
+    Parents,
+    kumaraswamy_warp,
+    quantise,
+    sample_knobs,
+    standardise,
+)
 
-warnings.filterwarnings("ignore")   # sklearn complains about rare classes in tiny CV folds
+warnings.filterwarnings("ignore")  # sklearn complains about rare classes in tiny CV folds
 SEED = 0
-random.seed(SEED); np.random.seed(SEED)
-os.makedirs("figures", exist_ok=True)
+course.set_seed(SEED)
 
 # %% [markdown]
 # ## Step 0 (given): every dataset draws its own knobs
@@ -73,8 +82,8 @@ os.makedirs("figures", exist_ok=True)
 # So the prior is a **mixture over many kinds of data**, which is the "Bayesian ensemble over hyperparameters". Values marked `GUESS` in `tfs/prior.py` are ours, not the paper's.
 
 # %%
-k = sample_knobs(np.random.default_rng(SEED), n_rows=400, n_features=6, task="classification")
-for name, v in k.items():
+knobs = sample_knobs(np.random.default_rng(SEED), n_rows=400, n_features=6, task="classification")
+for name, v in knobs.items():
     print(f"  {name:14s} {np.round(v, 3) if isinstance(v, (float, np.ndarray)) else v}")
 
 # %% [markdown]
@@ -101,15 +110,15 @@ for name, v in k.items():
 # *Failure modes:* edges that point from new to old create cycles; `rng.integers(0, i)` excludes `i`; forgetting to guard `parents[t]` when `t` is the root (it has no parent).
 
 # %%
-def sample_gnr_dag(rng, n, redirect_p, extra_edge_p):
+def sample_gnr_dag(rng: np.random.Generator, n: int, redirect_p: float, extra_edge_p: float) -> Parents:
     """Growing network with redirection. Edges go old -> new, so node order is a topological order."""
     parents = {0: []}
     for i in range(1, n):
         t = int(rng.integers(0, i))
         if parents[t] and rng.random() < redirect_p:
             t = parents[t][0]
-        ps = {t} | {j for j in range(i) if j != t and rng.random() < extra_edge_p}
-        parents[i] = sorted(ps)
+        node_parents = {t} | {j for j in range(i) if j != t and rng.random() < extra_edge_p}
+        parents[i] = sorted(node_parents)
     return parents
 
 
@@ -119,7 +128,10 @@ tests.test_sample_gnr_dag(sample_gnr_dag)
 # Let us look at what redirection does (given plotting code; `max #children` is the size of the biggest hub).
 
 # %%
-def draw_dag(ax, parents, highlight=(), target=None, title=""):
+def draw_dag(
+    ax: plt.Axes, parents: Parents, highlight: tuple[int, ...] = (), target: int | None = None, title: str = ""
+) -> None:
+    """Draw a DAG with parents above children; highlight some nodes and mark the target."""
     n = len(parents)
     depth = {}
     for i in range(n):
@@ -128,23 +140,24 @@ def draw_dag(ax, parents, highlight=(), target=None, title=""):
     for i, dd in depth.items():
         by_depth.setdefault(dd, []).append(i)
     pos = {i: (j - len(v) / 2, -dd) for dd, v in by_depth.items() for j, i in enumerate(v)}
-    for c, ps in parents.items():
-        for p in ps:
+    for c, node_parents in parents.items():
+        for p in node_parents:
             ax.annotate("", pos[c], pos[p], arrowprops=dict(arrowstyle="->", color="0.6", lw=0.8))
     for i, (x, y) in pos.items():
         col = "tab:red" if i == target else ("tab:blue" if i in highlight else "0.85")
         ax.scatter(x, y, s=120, c=col, zorder=3, edgecolors="k", linewidths=0.5)
         ax.text(x, y, str(i), ha="center", va="center", fontsize=6, zorder=4)
-    ax.set_title(title, fontsize=9); ax.axis("off")
+    ax.set_title(title, fontsize=9)
+    ax.axis("off")
 
 
 fig, axes = plt.subplots(1, 3, figsize=(14, 4.5))
-for ax, p in zip(axes, [0.0, 0.3, 0.9]):
-    par = sample_gnr_dag(np.random.default_rng(1), 25, redirect_p=p, extra_edge_p=0.0)
-    n_children = np.bincount([q for ps in par.values() for q in ps], minlength=25)
-    draw_dag(ax, par, title=f"redirect_p = {p}: biggest hub has {n_children.max()} children")
-fig.suptitle("Growing network with redirection: arrows point from cause to effect (25 nodes)"); fig.tight_layout()
-fig.savefig("figures/2_1_gnr_graphs.png", dpi=120); plt.show()
+for ax, p in zip(axes, [0.0, 0.3, 0.9], strict=True):
+    graph = sample_gnr_dag(np.random.default_rng(1), 25, redirect_p=p, extra_edge_p=0.0)
+    n_children = np.bincount([q for node_parents in graph.values() for q in node_parents], minlength=25)
+    draw_dag(ax, graph, title=f"redirect_p = {p}: biggest hub has {n_children.max()} children")
+fig.suptitle("Growing network with redirection: arrows point from cause to effect (25 nodes)")
+course.save_fig(fig, "2_1_gnr_graphs")
 
 # %% [markdown]
 # ## 2.2 `make_tree_edge`: a step-like edge function
@@ -168,15 +181,21 @@ fig.savefig("figures/2_1_gnr_graphs.png", dpi=120); plt.show()
 
 # %%
 ACTIVATIONS = {
-    "identity": lambda x: x, "tanh": np.tanh, "sigmoid": lambda x: 1 / (1 + np.exp(-x)),
-    "abs": np.abs, "sin": np.sin, "square": lambda x: np.clip(x, -5, 5) ** 2,
-    "softplus": lambda x: np.logaddexp(0, x), "relu": lambda x: np.maximum(x, 0),
-    "step": lambda x: (x > 0).astype(float), "mod": lambda x: np.mod(x, 1.0),
+    "identity": lambda x: x,
+    "tanh": np.tanh,
+    "sigmoid": lambda x: 1 / (1 + np.exp(-x)),
+    "abs": np.abs,
+    "sin": np.sin,
+    "square": lambda x: np.clip(x, -5, 5) ** 2,
+    "softplus": lambda x: np.logaddexp(0, x),
+    "relu": lambda x: np.maximum(x, 0),
+    "step": lambda x: (x > 0).astype(float),
+    "mod": lambda x: np.mod(x, 1.0),
     "rank": lambda x: (np.argsort(np.argsort(x, 0), 0) + 0.5) / len(x),
 }
 
 
-def make_nn_edge(rng, d):
+def make_nn_edge(rng: np.random.Generator, d: int) -> Edge:
     """Random linear map (Xavier init) followed by a random elementwise nonlinearity."""
     W = rng.normal(0, np.sqrt(2.0 / (d + d)), (d, d))
     b = rng.normal(0, 0.5, d)
@@ -194,17 +213,18 @@ def make_nn_edge(rng, d):
 # *Failure mode:* thresholds from fixed numbers instead of quantiles break when `x` has an unusual scale; using `>` vs `>=` is irrelevant for continuous data but be consistent.
 
 # %%
-def make_tree_edge(rng, d):
+def make_tree_edge(rng: np.random.Generator, d: int) -> Edge:
     """Random axis-aligned decision tree: sharp, step-like dependence."""
     depth = int(rng.integers(1, 5))
     feats = rng.integers(0, d, depth)
     q = rng.uniform(0.1, 0.9, depth)
-    leaves = rng.normal(0, 1, (2 ** depth, d))
+    leaves = rng.normal(0, 1, (2**depth, d))
 
-    def f(x):
-        thr = np.array([np.quantile(x[:, j], qq) for j, qq in zip(feats, q)])
+    def f(x: Float[np.ndarray, "n d"]) -> Float[np.ndarray, "n d"]:
+        thr = np.array([np.quantile(x[:, j], qq) for j, qq in zip(feats, q, strict=True)])
         leaf = ((x[:, feats] > thr) * (2 ** np.arange(depth))).sum(1)
         return leaves[leaf]
+
     return f"tree[depth={depth}]", f
 
 
@@ -228,13 +248,14 @@ tests.test_make_tree_edge(make_tree_edge)
 # *Failure mode:* `argmin` over the wrong axis, or comparing in the wrong broadcast shape: `x[:, None]` is `(n, 1, d)`, `protos[None]` is `(1, K, d)`.
 
 # %%
-def make_discretise_edge(rng, d):
+def make_discretise_edge(rng: np.random.Generator, d: int) -> Edge:
     """Snap each point to the nearest of K random prototypes and emit that prototype's embedding."""
-    K = int(np.round(rng.gamma(2.0, 2.0))) + 2       # paper: rounded Gamma + 2; GUESS params
+    K = int(np.round(rng.gamma(2.0, 2.0))) + 2  # paper: rounded Gamma + 2; GUESS params
     protos, embeds = rng.normal(0, 1, (K, d)), rng.normal(0, 1, (K, d))
 
-    def f(x):
+    def f(x: Float[np.ndarray, "n d"]) -> Float[np.ndarray, "n d"]:
         return embeds[((x[:, None] - protos[None]) ** 2).sum(-1).argmin(1)]
+
     return f"discretise[K={K}]", f
 
 
@@ -263,7 +284,9 @@ EDGE_MAKERS = [make_nn_edge, make_tree_edge, make_discretise_edge]
 # *Failure mode:* `rng.dirichlet(np.full(M, temp), size=n)` returns `(n, M)`; forgetting `size=n` gives you one weight vector for all rows.
 
 # %%
-def mix_prototypes(rng, eps, protos, temp):
+def mix_prototypes(
+    rng: np.random.Generator, eps: Float[np.ndarray, "n d"], protos: Float[np.ndarray, "M d"], temp: float
+) -> Float[np.ndarray, "n d"]:
     """Non-i.i.d. rows: Dirichlet(temp) mixtures of the prototype rows plus a little noise. Returns (n, d)."""
     weights = rng.dirichlet(np.full(len(protos), temp), size=len(eps))
     return weights @ protos + 0.1 * rng.normal(0, 1, eps.shape)
@@ -272,7 +295,7 @@ def mix_prototypes(rng, eps, protos, temp):
 tests.test_mix_prototypes(mix_prototypes)
 
 # %%
-def sample_root_noise(rng, n, d, non_iid):
+def sample_root_noise(rng: np.random.Generator, n: int, d: int, non_iid: bool) -> Float[np.ndarray, "n d"]:
     """GIVEN. Base noise (Gaussian or uniform, unit variance); sometimes made non-i.i.d. by `mix_prototypes`."""
     if rng.random() < 0.5:
         eps = rng.normal(0, 1, (n, d))
@@ -281,21 +304,24 @@ def sample_root_noise(rng, n, d, non_iid):
     if non_iid:
         M = int(rng.integers(2, 12))
         protos = eps[rng.choice(n, M, replace=False)]
-        temp = np.exp(rng.uniform(np.log(0.05), np.log(5)))   # log-uniform temperature
+        temp = np.exp(rng.uniform(np.log(0.05), np.log(5)))  # log-uniform temperature
         eps = mix_prototypes(rng, eps, protos, temp)
     return eps
 
 
 fig, axes = plt.subplots(1, 3, figsize=(12, 4))
-for ax, temp in zip(axes, [0.05, 0.5, 5.0]):
-    r = np.random.default_rng(3)
-    eps = r.normal(0, 1, (500, 2))
-    protos = eps[r.choice(500, 6, replace=False)]
-    mixed = mix_prototypes(r, eps, protos, temp)
-    ax.scatter(*mixed.T, s=5); ax.scatter(*protos.T, c="r", marker="x")
-    ax.set_title(f"Dirichlet temperature {temp}"); ax.set_xlabel("noise dim 0"); ax.set_ylabel("noise dim 1")
-fig.suptitle("Non-i.i.d. root noise: 500 rows mixed from 6 prototypes (red x)"); fig.tight_layout()
-fig.savefig("figures/2_4_non_iid.png", dpi=120); plt.show()
+for ax, temp in zip(axes, [0.05, 0.5, 5.0], strict=True):
+    rng = np.random.default_rng(3)
+    eps = rng.normal(0, 1, (500, 2))
+    protos = eps[rng.choice(500, 6, replace=False)]
+    mixed = mix_prototypes(rng, eps, protos, temp)
+    ax.scatter(*mixed.T, s=5)
+    ax.scatter(*protos.T, c="r", marker="x")
+    ax.set_title(f"Dirichlet temperature {temp}")
+    ax.set_xlabel("noise dim 0")
+    ax.set_ylabel("noise dim 1")
+fig.suptitle("Non-i.i.d. root noise: 500 rows mixed from 6 prototypes (red x)")
+course.save_fig(fig, "2_4_non_iid")
 
 # %% [markdown]
 # ## 2.5 `propagate` and `read_off`: push noise through the graph, read a table off it
@@ -321,7 +347,15 @@ fig.savefig("figures/2_4_non_iid.png", dpi=120); plt.show()
 # *Failure modes:* using a parent's values before they are computed (iterate in order); `sum(...)` over an empty generator for a root; letting the target also appear among the features (a leak that makes the task trivial: the test checks it).
 
 # %%
-def propagate(rng, parents, edges, n, d, edge_noise, non_iid):
+def propagate(
+    rng: np.random.Generator,
+    parents: Parents,
+    edges: dict[tuple[int, int], Edge],
+    n: int,
+    d: int,
+    edge_noise: float,
+    non_iid: bool,
+) -> dict[int, Float[np.ndarray, "n d"]]:
     """Steps 3+4: noise at the roots, then every other node = sum of its parents' edge functions + noise.
     Every node standardised. Returns {node: (n, d) array}."""
     values = {}
@@ -339,17 +373,19 @@ def propagate(rng, parents, edges, n, d, edge_noise, non_iid):
 tests.test_propagate(propagate)
 
 # %%
-def read_off(rng, values, nf):
+def read_off(
+    rng: np.random.Generator, values: dict[int, Float[np.ndarray, "n d"]], nf: int
+) -> tuple[Float[np.ndarray, "n nf"], Float[np.ndarray, " n"], Cell, list[Cell]]:
     """Step 5: pick a target cell and nf feature cells. Returns X (n, nf), z (n,), target cell, feature cells."""
     d = values[0].shape[1]
     cells = [(node, j) for node in values for j in range(d)]
-    tgt = cells[rng.integers(len(cells))]
-    others = [c for c in cells if c != tgt]
+    target_cell = cells[rng.integers(len(cells))]
+    others = [c for c in cells if c != target_cell]
     pick = rng.choice(len(others), nf, replace=len(others) < nf)
-    feat_cells = [others[i] for i in pick]
-    X = np.stack([values[nd][:, j] for nd, j in feat_cells], 1)
-    z = values[tgt[0]][:, tgt[1]]
-    return X, z, tgt, feat_cells
+    feature_cells = [others[i] for i in pick]
+    X = np.stack([values[node][:, j] for node, j in feature_cells], 1)
+    z = values[target_cell[0]][:, target_cell[1]]
+    return X, z, target_cell, feature_cells
 
 
 tests.test_read_off(read_off)
@@ -374,7 +410,7 @@ tests.test_read_off(read_off)
 # Why throw such data away? A dataset where the label is unlearnable by construction teaches the network nothing and wastes a training step; but note this is also a *prior choice*: you are saying "the world contains no constant targets".
 
 # %%
-def classification_target(rng, z, K):
+def classification_target(rng: np.random.Generator, z: Float[np.ndarray, " n"], K: int) -> Int[np.ndarray, " n"]:
     """Quantile cuts -> ordered ids -> permuted ids -> dense ids 0..K'-1."""
     cuts = np.quantile(z, np.sort(rng.uniform(0.05, 0.95, K - 1)))
     y = np.digitize(z, cuts)
@@ -383,11 +419,11 @@ def classification_target(rng, z, K):
     return y
 
 
-def is_degenerate(y, task, n_classes=None):
+def is_degenerate(y: np.ndarray, task: str, n_classes: int | None = None) -> bool:
     """Rejection rule: True if this dataset should be thrown away."""
     if task == "classification":
         counts = np.bincount(y)
-        return len(counts) < 2 or counts.min() < 2 or bool(n_classes and len(counts) != n_classes)
+        return bool(len(counts) < 2 or counts.min() < 2 or (n_classes and len(counts) != n_classes))
     return bool(np.std(y) < 1e-6)
 
 
@@ -401,58 +437,81 @@ tests.test_is_degenerate(is_degenerate)
 # Its interface is identical to `tfs.prior`, so Part 3 can import it for `USE_MY_PRIOR`. One extra optional argument, `overrides`, lets you replace knobs, which 2.7 uses.
 
 # %%
-import torch
-
-
-def build_edges(rng, parents, d, edge_kind_p):
+def build_edges(
+    rng: np.random.Generator, parents: Parents, d: int, edge_kind_p: Float[np.ndarray, " 3"]
+) -> dict[tuple[int, int], Edge]:
+    """One random function per edge (p -> c), drawn from the mix of edge kinds."""
     edges = {}
-    for c, ps in parents.items():
-        for p in ps:
+    for c, node_parents in parents.items():
+        for p in node_parents:
             maker = EDGE_MAKERS[rng.choice(3, p=edge_kind_p)]
             edges[(p, c)] = maker(rng, d)
     return edges
 
 
-def sample_dataset(rng, n_rows=512, n_features=None, task=None, max_classes=10, n_classes=None, max_tries=50, overrides=None):
+def sample_dataset(
+    rng: np.random.Generator,
+    n_rows: int = 512,
+    n_features: int | None = None,
+    task: str | None = None,
+    max_classes: int = 10,
+    n_classes: int | None = None,
+    max_tries: int = 50,
+    overrides: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Draw ONE synthetic dataset. Returns dict(X, y, task, trace)."""
     for _ in range(max_tries):
-        nf = n_features or int(np.clip(rng.beta(0.95, 8.0) * 160, 1, 160))   # paper's Beta(0.95, 8)
-        k = sample_knobs(rng, n_rows, nf, task)
-        k.update(overrides or {})
-        n, d = k["n_rows"], k["d"]
-        parents = sample_gnr_dag(rng, k["n_nodes"], k["redirect_p"], k["extra_edge_p"])                  # 1. graph
-        edges = build_edges(rng, parents, d, k["edge_kind_p"])                                           # 2. edges
-        values = propagate(rng, parents, edges, n, d, k["edge_noise"], k["non_iid"])                     # 3+4. noise -> graph
-        X, z, tgt, feat_cells = read_off(rng, values, nf)                                                # 5. table
-        if k["task"] == "regression":
+        nf = n_features or int(np.clip(rng.beta(0.95, 8.0) * 160, 1, 160))  # paper's Beta(0.95, 8)
+        knobs = sample_knobs(rng, n_rows, nf, task)
+        knobs.update(overrides or {})
+        n, d = knobs["n_rows"], knobs["d"]
+        parents = sample_gnr_dag(rng, knobs["n_nodes"], knobs["redirect_p"], knobs["extra_edge_p"])  # 1. graph
+        edges = build_edges(rng, parents, d, knobs["edge_kind_p"])  # 2. edges
+        values = propagate(rng, parents, edges, n, d, knobs["edge_noise"], knobs["non_iid"])  # 3+4. noise -> graph
+        X, z, target_cell, feature_cells = read_off(rng, values, nf)  # 5. table
+        if knobs["task"] == "regression":
             y = z.astype(float)
         else:
             y = classification_target(rng, z, n_classes or int(rng.integers(2, max_classes + 1)))
-        for j in range(nf):                                                                              # 6. post-process
-            r = rng.random()
-            if r < k["warp_p"]:
+        for j in range(nf):  # 6. post-process
+            u = rng.random()
+            if u < knobs["warp_p"]:
                 X[:, j] = kumaraswamy_warp(rng, X[:, j])
-            elif r < k["warp_p"] + k["quantise_p"]:
+            elif u < knobs["warp_p"] + knobs["quantise_p"]:
                 X[:, j] = quantise(rng, X[:, j])
-        if k["missing_rate"] > 0:                                                                        # MCAR missing values
-            X[rng.random(X.shape) < k["missing_rate"]] = np.nan
-        if is_degenerate(y, k["task"], n_classes):
+        if knobs["missing_rate"] > 0:  # MCAR missing values
+            X[rng.random(X.shape) < knobs["missing_rate"]] = np.nan
+        if is_degenerate(y, knobs["task"], n_classes):
             continue
-        trace = dict(knobs=k, parents=parents, edge_kinds={e: name for e, (name, _) in edges.items()},
-                     target_cell=tgt, feature_cells=feat_cells)
-        return dict(X=X.astype(np.float32), y=y, task=k["task"], trace=trace)
+        trace = dict(
+            knobs=knobs,
+            parents=parents,
+            edge_kinds={e: name for e, (name, _) in edges.items()},
+            target_cell=target_cell,
+            feature_cells=feature_cells,
+        )
+        return dict(X=X.astype(np.float32), y=y, task=knobs["task"], trace=trace)
     raise RuntimeError("could not sample a valid dataset")
 
 
-def get_batch(rng, batch_size=16, n_rows=256, n_features=None, max_features=10, task="classification", max_classes=10):
+def get_batch(
+    rng: np.random.Generator,
+    batch_size: int = 16,
+    n_rows: int = 256,
+    n_features: int | None = None,
+    max_features: int = 10,
+    task: str = "classification",
+    max_classes: int = 10,
+) -> tuple[Float[Tensor, "R B C"], Float[Tensor, "R B"], int]:
     """x (R, B, C), y (R, B), n_train: a batch of same-shape datasets for PFN training (rows shuffled)."""
     C = n_features or int(rng.integers(1, max_features + 1))
     n_train = int(rng.integers(max(8, n_rows // 10), n_rows - 8))
     xs, ys = [], []
     for _ in range(batch_size):
-        D = sample_dataset(rng, n_rows=n_rows, n_features=C, task=task, max_classes=max_classes)
+        dataset = sample_dataset(rng, n_rows=n_rows, n_features=C, task=task, max_classes=max_classes)
         perm = rng.permutation(n_rows)
-        xs.append(D["X"][perm]); ys.append(D["y"][perm])
+        xs.append(dataset["X"][perm])
+        ys.append(dataset["y"][perm])
     return torch.tensor(np.stack(xs, 1)), torch.tensor(np.stack(ys, 1), dtype=torch.float32), n_train
 
 
@@ -465,13 +524,20 @@ tests.test_sample_dataset(sample_dataset, get_batch)
 rng = np.random.default_rng(7)
 fig, axes = plt.subplots(3, 4, figsize=(13, 9))
 for ax in axes.flat:
-    D = sample_dataset(rng, n_rows=400, n_features=2, task="classification", n_classes=3)
-    kinds = sorted(set(v.split("[")[0] for v in D["trace"]["edge_kinds"].values()))
-    ax.scatter(D["X"][:, 0], D["X"][:, 1], c=D["y"], s=6, cmap="viridis")
-    ax.set_title(f"{len(D['trace']['parents'])} nodes; {'/'.join(kinds)}" + ("; non-iid" if D["trace"]["knobs"]["non_iid"] else ""), fontsize=8)
-    ax.set_xlabel("feature 0", fontsize=7); ax.set_ylabel("feature 1", fontsize=7); ax.set_xticks([]); ax.set_yticks([])
-fig.suptitle("12 random worlds from the prior (colour = class)"); fig.tight_layout()
-fig.savefig("figures/2_5_prior_samples.png", dpi=120); plt.show()
+    dataset = sample_dataset(rng, n_rows=400, n_features=2, task="classification", n_classes=3)
+    kinds = sorted({v.split("[")[0] for v in dataset["trace"]["edge_kinds"].values()})
+    ax.scatter(dataset["X"][:, 0], dataset["X"][:, 1], c=dataset["y"], s=6, cmap="viridis")
+    ax.set_title(
+        f"{len(dataset['trace']['parents'])} nodes; {'/'.join(kinds)}"
+        + ("; non-iid" if dataset["trace"]["knobs"]["non_iid"] else ""),
+        fontsize=8,
+    )
+    ax.set_xlabel("feature 0", fontsize=7)
+    ax.set_ylabel("feature 1", fontsize=7)
+    ax.set_xticks([])
+    ax.set_yticks([])
+fig.suptitle("12 random worlds from the prior (colour = class)")
+course.save_fig(fig, "2_5_prior_samples")
 
 # %% [markdown]
 # ## 2.7 Explore: how diverse is the prior, and what does a knob do?
@@ -487,30 +553,45 @@ fig.savefig("figures/2_5_prior_samples.png", dpi=120); plt.show()
 # **Predict before you run:** on 80 datasets (300 rows, 2-9 features, up to 4 classes), what fraction will logistic regression win (by more than 0.02 accuracy), what fraction the forest, and what fraction are ties?
 
 # %%
-def diversity(overrides=None, n_datasets=80, seed=11):
-    r = np.random.default_rng(seed)
+def diversity(
+    overrides: dict[str, Any] | None = None, n_datasets: int = 80, seed: int = 11
+) -> tuple[Float[np.ndarray, " n_datasets"], Float[np.ndarray, " n_datasets"]]:
+    """3-fold CV accuracy of logistic regression and of a random forest on n_datasets fresh prior samples."""
+    rng = np.random.default_rng(seed)
     lr_acc, rf_acc = [], []
     for _ in range(n_datasets):
-        D = sample_dataset(r, n_rows=300, n_features=int(r.integers(2, 10)), task="classification", max_classes=4, overrides=overrides)
-        X = np.nan_to_num(D["X"])
-        lr_acc.append(cross_val_score(LogisticRegression(max_iter=500), X, D["y"], cv=3).mean())
-        rf_acc.append(cross_val_score(RandomForestClassifier(50, random_state=0), X, D["y"], cv=3).mean())
+        dataset = sample_dataset(
+            rng,
+            n_rows=300,
+            n_features=int(rng.integers(2, 10)),
+            task="classification",
+            max_classes=4,
+            overrides=overrides,
+        )
+        X = np.nan_to_num(dataset["X"])
+        lr_acc.append(cross_val_score(LogisticRegression(max_iter=500), X, dataset["y"], cv=3).mean())
+        rf_acc.append(cross_val_score(RandomForestClassifier(50, random_state=0), X, dataset["y"], cv=3).mean())
     return np.array(lr_acc), np.array(rf_acc)
 
 
-def summarise(name, lr_acc, rf_acc):
-    print(f"{name:34s} LR wins {np.mean(lr_acc > rf_acc + 0.02):4.0%} | RF wins {np.mean(rf_acc > lr_acc + 0.02):4.0%} | "
-          f"ties {np.mean(abs(lr_acc - rf_acc) <= 0.02):4.0%} | mean acc LR {lr_acc.mean():.3f} RF {rf_acc.mean():.3f}")
+def summarise(name: str, lr_acc: Float[np.ndarray, " n"], rf_acc: Float[np.ndarray, " n"]) -> None:
+    """Print how often LR beats RF and the mean accuracies."""
+    print(
+        f"{name:34s} LR wins {np.mean(lr_acc > rf_acc + 0.02):4.0%} | RF wins {np.mean(rf_acc > lr_acc + 0.02):4.0%} | "
+        f"ties {np.mean(abs(lr_acc - rf_acc) <= 0.02):4.0%} | mean acc LR {lr_acc.mean():.3f} RF {rf_acc.mean():.3f}"
+    )
 
 
-random.seed(SEED); np.random.seed(SEED)
+course.set_seed(SEED)
 base_lr, base_rf = diversity()
 summarise("baseline prior", base_lr, base_rf)
 fig, ax = plt.subplots(figsize=(5, 5))
-ax.scatter(base_lr, base_rf, s=10); ax.plot([0, 1], [0, 1], "k--", lw=0.8)
-ax.set_xlabel("logistic regression CV accuracy"); ax.set_ylabel("random forest CV accuracy")
-ax.set_title("Each dot = one synthetic dataset"); fig.tight_layout()
-fig.savefig("figures/2_7_diversity.png", dpi=120); plt.show()
+ax.scatter(base_lr, base_rf, s=10)
+ax.plot([0, 1], [0, 1], "k--", lw=0.8)
+ax.set_xlabel("logistic regression CV accuracy")
+ax.set_ylabel("random forest CV accuracy")
+ax.set_title("Each dot = one synthetic dataset")
+course.save_fig(fig, "2_7_diversity")
 
 # %% [markdown]
 # **Change one `# GUESS` knob and predict the effect.** The knobs live in `sample_knobs` (`tfs/prior.py`), and `overrides` replaces them. Two experiments:
@@ -521,9 +602,11 @@ fig.savefig("figures/2_7_diversity.png", dpi=120); plt.show()
 # Write down your guesses, then run. (Edit the dicts and re-run to try your own knob: `d`, `edge_noise`, `non_iid`, `quantise_p`...)
 
 # %%
-random.seed(SEED); np.random.seed(SEED)
-for name, ov in [("only NN edges", dict(edge_kind_p=np.array([1.0, 0.0, 0.0]))),
-                 ("30% missing (MCAR)", dict(missing_rate=0.3))]:
+course.set_seed(SEED)
+for name, ov in [
+    ("only NN edges", dict(edge_kind_p=np.array([1.0, 0.0, 0.0]))),
+    ("30% missing (MCAR)", dict(missing_rate=0.3)),
+]:
     lr_acc, rf_acc = diversity(ov)
     summarise(name, lr_acc, rf_acc)
 

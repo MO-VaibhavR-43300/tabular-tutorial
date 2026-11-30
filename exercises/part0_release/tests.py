@@ -1,26 +1,24 @@
 """Tests for Part 0."""
-import sys
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # exercises/utils.py
-
-import utils  # noqa: E402
-from tfs.model import Config, TabPFNFromScratch, count_params  # noqa: E402
-from utils import ok  # noqa: E402
+from tfs import course
+from tfs.course import ok
+from tfs.model import Config, TabPFNFromScratch, count_params
 
 
 def test_params_per_block(fn):
     got = fn(192, 4)
     assert isinstance(got, int), f"return a Python int, got {type(got).__name__}"
-    assert got == 589_824, (f"params_per_block(192, 4) = {got:,}, expected 589,824 "
-                            "(2 attentions x 4 matrices of 192x192, plus 2 MLP matrices of 192x768)")
-    assert fn(96, 4) == 8 * 96 ** 2 + 2 * 96 * 384, "check the MLP term for a different E"
-    assert fn(64, 2) == 8 * 64 ** 2 + 2 * 64 * 128, "nhid_factor must scale the MLP term"
+    assert got == 589_824, (
+        f"params_per_block(192, 4) = {got:,}, expected 589,824 "
+        "(2 attentions x 4 matrices of 192x192, plus 2 MLP matrices of 192x768)"
+    )
+    assert fn(96, 4) == 8 * 96**2 + 2 * 96 * 384, "check the MLP term for a different E"
+    assert fn(64, 2) == 8 * 64**2 + 2 * 64 * 128, "nhid_factor must scale the MLP term"
     ok("0.2a params_per_block")
 
 
 def test_total_params(fn):
-    ck = utils.load_ckpt()
+    ck = course.load_ckpt()
     n = sum(v.numel() for v in ck["state_dict"].values())
     got = fn(ck["config"])
     assert got == n, f"total_params(config) = {got:,} but the checkpoint holds {n:,} parameters (off by {got - n:+,})"

@@ -37,35 +37,35 @@
 # Reference: `tfs/bar_distribution.py`. Exact comparisons run in float64.
 
 # %%
-import os
-import random
 import warnings
 
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
+from jaxtyping import Float, Int
 from sklearn.datasets import load_diabetes
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import train_test_split
+from torch import Tensor, nn
 
 import tests
-import utils
-from tfs.model import Config, TabPFNFromScratch, count_params
+from tfs import course
+from tfs.model import count_params
 
 warnings.filterwarnings("ignore")
 SEED = 0
-random.seed(SEED); np.random.seed(SEED); torch.manual_seed(SEED)
+course.set_seed(SEED)
 torch.set_grad_enabled(False)
-os.makedirs("figures", exist_ok=True)
 
-ck = utils.load_ckpt(utils.REG_CKPT)
+net, ck = course.released_model("regressor")
 borders = ck["state_dict"]["criterion.borders"].double()
-net = TabPFNFromScratch(Config(n_out=5000, is_classification=False)).load_official_checkpoint(ck["state_dict"]).eval()
 print(f"regressor: {count_params(net):,} params, of which the 5000-way head's last layer is {768 * 5000 + 5000:,}")
-print(f"borders: {len(borders)} values -> {len(borders) - 1} buckets, spanning [{borders[0]:.1f}, {borders[-1]:.1f}] (z units)")
-w = borders[1:] - borders[:-1]
-print(f"bucket widths: middle {w[2500]:.4f}, outer {w[0]:.2f} / {w[-1]:.2f}")
+print(
+    f"borders: {len(borders)} values -> {len(borders) - 1} buckets, spanning [{borders[0]:.1f}, {borders[-1]:.1f}] (z units)"
+)
+bucket_widths = borders[1:] - borders[:-1]
+print(f"bucket widths: middle {bucket_widths[2500]:.4f}, outer {bucket_widths[0]:.2f} / {bucket_widths[-1]:.2f}")
 
 # %% [markdown]
 # The borders are stored in the checkpoint. They are **not** uniform: narrow near 0, wide in the tails. They were chosen so that each
@@ -76,7 +76,7 @@ print(f"bucket widths: middle {w[2500]:.4f}, outer {w[0]:.2f} / {w[-1]:.2f}")
 # This helper is given:
 
 # %%
-def tail_halfnormal(width):
+def tail_halfnormal(width: Float[Tensor, ""]) -> torch.distributions.HalfNormal:
     """Half-normal whose median equals `width` (the outer bucket's width)."""
     half = torch.distributions.HalfNormal(torch.tensor(1.0, dtype=torch.float64))
     return torch.distributions.HalfNormal(width / half.icdf(torch.tensor(0.5, dtype=torch.float64)))
@@ -99,7 +99,7 @@ def tail_halfnormal(width):
 # shifts the density by a whole bucket for those targets, which is invisible in a plot and visible in the loss.
 
 # %%
-def bucket_of(borders, y):
+def bucket_of(borders: Float[Tensor, " K_plus_1"], y: Float[Tensor, "*batch"]) -> Int[Tensor, "*batch"]:
     """borders (K+1,), y (...) -> long tensor (...) of bucket indices in [0, K-1]."""
     y = y.double()
     idx = torch.searchsorted(borders, y, right=False) - 1
@@ -131,7 +131,9 @@ tests.test_bucket_of(bucket_of, borders)
 # the same total mass the flat bucket had. Only its *shape* changes. That is why the result is still a normalised density.
 
 # %%
-def log_density(borders, logits, y):
+def log_density(
+    borders: Float[Tensor, " K_plus_1"], logits: Float[Tensor, "*batch K"], y: Float[Tensor, "*batch"]
+) -> Float[Tensor, "*batch"]:
     """log p(y) under the bar distribution with half-normal tails. logits (..., K), y (...) -> (...) float64."""
     widths = borders[1:] - borders[:-1]
     K = len(widths)
@@ -163,7 +165,7 @@ tests.test_log_density(log_density, borders)
 # *Why it matters:* the outer buckets are wide. Using their midpoint when the network puts mass there (outliers, heavy tails) shifts the mean noticeably.
 
 # %%
-def mean(borders, logits):
+def mean(borders: Float[Tensor, " K_plus_1"], logits: Float[Tensor, "*batch K"]) -> Float[Tensor, "*batch"]:
     """Mean of the predictive distribution. logits (..., K) -> (...) float64."""
     widths = borders[1:] - borders[:-1]
     centres = borders[:-1] + widths / 2
@@ -192,14 +194,18 @@ tests.test_mean(mean, borders)
 # Quantiles give **prediction intervals**: `[quantile(0.1), quantile(0.9)]` is an 80% interval. 5.6 checks whether 80% intervals really cover 80% of test targets.
 
 # %%
-def quantile(borders, logits, q):
+def quantile(
+    borders: Float[Tensor, " K_plus_1"], logits: Float[Tensor, "*batch K"], q: float
+) -> Float[Tensor, "*batch"]:
     """Inverse CDF at scalar q. logits (..., K) -> (...) float64."""
     widths = borders[1:] - borders[:-1]
     K = len(widths)
     p = torch.softmax(logits.double(), -1)
     cdf = p.cumsum(-1)
     k = torch.searchsorted(cdf, torch.full((*cdf.shape[:-1], 1), q, dtype=cdf.dtype))[..., 0].clamp(max=K - 1)
-    prev = torch.where(k > 0, cdf.gather(-1, (k - 1).clamp(min=0)[..., None])[..., 0], torch.zeros_like(k, dtype=cdf.dtype))
+    prev = torch.where(
+        k > 0, cdf.gather(-1, (k - 1).clamp(min=0)[..., None])[..., 0], torch.zeros_like(k, dtype=cdf.dtype)
+    )
     frac = (q - prev) / p.gather(-1, k[..., None])[..., 0].clamp(min=1e-12)
     return borders[k] + frac.clamp(0, 1) * widths[k]
 
@@ -223,7 +229,9 @@ tests.test_quantile(quantile, borders)
 # Densities need one more factor: `p_y(y) = p_z(z) / sd`.
 
 # %%
-def predict_dist(net, Xtr, ytr, Xte):
+def predict_dist(
+    net: nn.Module, Xtr: np.ndarray, ytr: Float[np.ndarray, " N"], Xte: np.ndarray
+) -> tuple[Float[Tensor, "M K"], float, float]:
     """-> (logits (M, 5000) in z-space, mu, sd) with mu, sd from the train targets."""
     mu, sd = ytr.mean(), ytr.std()
     x = torch.tensor(np.concatenate([Xtr, Xte]), dtype=torch.float32)[:, None]
@@ -245,22 +253,27 @@ tests.test_predict_dist(predict_dist, net, borders)
 X, Y = load_diabetes(return_X_y=True)
 Xtr, Xte, ytr, yte = train_test_split(X, Y, test_size=0.3, random_state=0)
 print(f"diabetes X {X.shape}; train {Xtr.shape}, test {Xte.shape} (70/30, random)")
-lg, mu, sd = predict_dist(net, Xtr, ytr, Xte)
-pred_mean = mean(borders, lg).numpy() * sd + mu
-pred_med = quantile(borders, lg, 0.5).numpy() * sd + mu
+logits_z, mu, sd = predict_dist(net, Xtr, ytr, Xte)
+pred_mean = mean(borders, logits_z).numpy() * sd + mu
+pred_med = quantile(borders, logits_z, 0.5).numpy() * sd + mu
 
 
-def rmse(p):
+def rmse(p: Float[np.ndarray, " M"]) -> float:
+    """Root mean squared error against the diabetes test targets."""
     return np.sqrt(np.mean((p - yte) ** 2))
 
 
-print(f"RMSE  TabPFN mean {rmse(pred_mean):.1f} | TabPFN median {rmse(pred_med):.1f} | "
-      f"ridge {rmse(Ridge().fit(Xtr, ytr).predict(Xte)):.1f} | RF {rmse(RandomForestRegressor(300, random_state=0).fit(Xtr, ytr).predict(Xte)):.1f}")
+print(
+    f"RMSE  TabPFN mean {rmse(pred_mean):.1f} | TabPFN median {rmse(pred_med):.1f} | "
+    f"ridge {rmse(Ridge().fit(Xtr, ytr).predict(Xte)):.1f} | RF {rmse(RandomForestRegressor(300, random_state=0).fit(Xtr, ytr).predict(Xte)):.1f}"
+)
 print(f"MAE   TabPFN mean {np.mean(np.abs(pred_mean - yte)):.1f} | TabPFN median {np.mean(np.abs(pred_med - yte)):.1f}")
 for level in (0.5, 0.8, 0.95):
     a = (1 - level) / 2
-    lo, hi = quantile(borders, lg, a).numpy() * sd + mu, quantile(borders, lg, 1 - a).numpy() * sd + mu
-    print(f"  {int(level * 100)}% interval: covers {np.mean((yte >= lo) & (yte <= hi)):.2f} of test targets, mean width {np.mean(hi - lo):.0f}")
+    lo, hi = quantile(borders, logits_z, a).numpy() * sd + mu, quantile(borders, logits_z, 1 - a).numpy() * sd + mu
+    print(
+        f"  {int(level * 100)}% interval: covers {np.mean((yte >= lo) & (yte <= hi)):.2f} of test targets, mean width {np.mean(hi - lo):.0f}"
+    )
 
 # %% [markdown]
 # In theory the mean minimises expected squared error and the median minimises expected absolute error. Here the mean wins on
@@ -279,8 +292,8 @@ rng = np.random.default_rng(SEED)
 xs = rng.uniform(-3, 3, 400)
 ys = np.sign(rng.random(400) - 0.5) * np.sin(2 * xs) * 2 + rng.normal(0, 0.15, 400)
 xq = np.array([-2.2, -0.8, 0.0, 0.8])
-lg, mu, sd = predict_dist(net, xs[:, None], ys, xq[:, None])
-print(f"train x {xs.shape}, y {ys.shape}; query x {xq.tolist()}; logits {tuple(lg.shape)}")
+logits_z, mu, sd = predict_dist(net, xs[:, None], ys, xq[:, None])
+print(f"train x {xs.shape}, y {ys.shape}; query x {xq.tolist()}; logits {tuple(logits_z.shape)}")
 
 widths = borders[1:] - borders[:-1]
 centres = (borders[:-1] + widths / 2).numpy()
@@ -288,16 +301,23 @@ fig, axes = plt.subplots(1, 2, figsize=(12, 4.5))
 axes[0].scatter(xs, ys, s=5, c="0.5")
 for xv in xq:
     axes[0].axvline(xv, ls="--", lw=0.8)
-axes[0].set_xlabel("x"); axes[0].set_ylabel("y"); axes[0].set_title("Training data: y = ±2 sin(2x) + noise")
+axes[0].set_xlabel("x")
+axes[0].set_ylabel("y")
+axes[0].set_title("Training data: y = ±2 sin(2x) + noise")
 for i, xv in enumerate(xq):
-    dens = (torch.softmax(lg[i].double(), -1) / widths).numpy()
+    dens = (torch.softmax(logits_z[i].double(), -1) / widths).numpy()
     m = (centres > -4) & (centres < 4)
     axes[1].plot(centres[m] * sd + mu, dens[m] / sd, label=f"x = {xv}")
-axes[1].set_xlim(-3.5, 3.5); axes[1].set_xlabel("y"); axes[1].set_ylabel("predictive density p(y | x, D_train)")
-axes[1].set_title("TabPFN predictive densities (one forward pass)"); axes[1].legend()
-fig.tight_layout(); fig.savefig("figures/5_6_multimodal.png", dpi=120); plt.show()
+axes[1].set_xlim(-3.5, 3.5)
+axes[1].set_xlabel("y")
+axes[1].set_ylabel("predictive density p(y | x, D_train)")
+axes[1].set_title("TabPFN predictive densities (one forward pass)")
+axes[1].legend()
+course.save_fig(fig, "5_6_multimodal")
 for i, xv in enumerate(xq):
-    print(f"x = {xv:+.1f}: mean {mean(borders, lg[i]).item() * sd + mu:+.2f}, true modes ±{abs(2 * np.sin(2 * xv)):.2f}")
+    print(
+        f"x = {xv:+.1f}: mean {mean(borders, logits_z[i]).item() * sd + mu:+.2f}, true modes ±{abs(2 * np.sin(2 * xv)):.2f}"
+    )
 
 # %% [markdown]
 # **What to notice.** Away from `x = 0` the density has **two peaks**, at `±2 sin(2x)`, and the mean sits between them, where there is
