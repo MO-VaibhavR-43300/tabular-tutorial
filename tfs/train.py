@@ -46,8 +46,10 @@ def pfn_classification_loss(model, x, y, n_train):
 
 
 def train(model, batch_fn, steps=2000, lr=3e-4, warmup=100, device=None, log_every=100,
-          eval_fn=None):
-    """batch_fn() -> (x (R,B,C), y (R,B), n_train). Returns list of (step, loss)."""
+          eval_fn=None, loss_fn=None):
+    """batch_fn() -> (x (R,B,C), y (R,B), n_train). Returns list of (step, loss).
+    loss_fn(model, x, y, n_train) defaults to pfn_classification_loss (exercise 3.2 plugs in the learner's)."""
+    loss_fn = loss_fn or pfn_classification_loss
     device = device or pick_device()
     model.to(device).train()
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.0)
@@ -56,7 +58,7 @@ def train(model, batch_fn, steps=2000, lr=3e-4, warmup=100, device=None, log_eve
     history, running, t0 = [], [], time.time()
     for step in range(1, steps + 1):
         x, y, n_train = batch_fn()
-        loss = pfn_classification_loss(model, x.to(device), y.to(device), n_train)
+        loss = loss_fn(model, x.to(device), y.to(device), n_train)
         opt.zero_grad(set_to_none=True)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)

@@ -1,0 +1,22 @@
+# Local hooks only (no network, no CI). Install with:  .venv/bin/pre-commit install
+repos:
+  - repo: local
+    hooks:
+      - id: exercises-build-check
+        name: generated exercise files are up to date
+        entry: .venv/bin/python exercises/build.py --check
+        language: system
+        pass_filenames: false
+        files: ^exercises/
+      - id: ruff
+        name: ruff check
+        entry: .venv/bin/ruff check .
+        language: system
+        pass_filenames: false
+        types: [python]
+      - id: exercises-pytest
+        name: solutions pass their tests
+        entry: .venv/bin/pytest exercises/ -q
+        language: system
+        pass_filenames: false
+        files: ^(exercises|tfs)/
