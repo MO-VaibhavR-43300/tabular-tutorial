@@ -16,7 +16,7 @@
 # ## Table of contents
 #
 # - 1.1 `nan_inf_indicator` - telling the model what was missing
-# - 1.2 `encode_features` - raw table to standardised feature vectors
+# - 1.2 `impute` and `standardise` - statistics from the train rows only
 # - 1.3 `encode_targets` - the label column, with test labels hidden
 # - 1.4 `attend` - plain attention, with a shared key/value head
 # - 1.5 `FeatureAttention` - columns talk to each other, one row at a time
@@ -54,7 +54,7 @@
 #   in `exercises.ipynb` (and written out below each exercise in `exercises.py`).
 # - Shape letters (same as the official code): `R` rows (train + test), `N` train rows, `M` test rows,
 #   `B` batch of datasets, `C` feature columns, `G` feature groups, `F` features per group (2),
-#   `E` embedding size (192), `H` heads (6), `D` head size (32).
+#   `T` tokens per row (`G + 1`: the feature groups plus the label), `E` embedding size (192), `H` heads (6), `D` head size (32).
 #
 # ## Introduction: the whole model in one picture
 #
@@ -152,97 +152,108 @@ tests.test_nan_inf_indicator(nan_inf_indicator)
 # terms (a cell can only be one of the three). Finish with `.to(x.dtype)`.
 
 # %% [markdown]
-# ## 1.2 `encode_features`: raw table to standardised feature vectors
+# ## 1.2 `impute` and `standardise`: statistics from the train rows only
 #
-# > ##### Difficulty: 🔴🔴🔴⚪⚪
-# > ##### Importance: 🔵🔵🔵⚪⚪
+# > ##### Difficulty: 🔴🔴⚪⚪⚪
+# > ##### Importance: 🔵🔵🔵🔵⚪
 # >
-# > You should spend up to ~25 minutes on this exercise.
+# > You should spend up to ~15 minutes on this exercise.
 #
-# The network has a single learned linear layer for *all* feature cells, so the numbers it receives must be on a
-# common scale and free of NaN. `encode_features` does that, and also turns the table into **groups of `F = 2`
-# columns**, each of which will become one token (so a 20-column table has 10 tokens per row, not 20).
+# The network has a single learned linear layer for *all* feature cells, so the numbers it receives must be free of NaN and on a
+# common scale. Two small functions do that, and both follow one rule: **every statistic is measured on the train rows**
+# (`x[:n_train]`) and then applied to all rows.
 #
-# The full recipe (a and b are given; you write c, d and e). All statistics come from the **train rows only**
-# unless said otherwise:
+# - **`impute(x, n_train) -> (x, flags)`.** Compute `flags = nan_inf_indicator(x)` (1.1) *first*, then replace every NaN/inf
+#   by the mean of the *finite train* values of its column (a column with no finite train value gets 0).
+# - **`standardise(x, n_train)`.** `(x - mean) / (std + eps)` with the train mean and the unbiased train std (`.std(0)`).
+#   Two guards: a column whose train std is 0 gets std 1, and with a single train row (std undefined) use std 1.
+#   `eps = torch.finfo(x.dtype).eps` is tiny, but the official code adds it, so the 1e-9 check at the end needs it.
 #
-# a. **Pad and group (given).** Zero-pad the column count to a multiple of `F` and cut the columns into groups
-#    of `F`. Rows stay rows; each (dataset, group) becomes its own "feature" of width `F`.
-# b. **Drop constant columns inside each group (given).** A column that is constant over *all* rows (train + test) carries no information, and
-#    leaving it in would dilute the group. Constant columns are removed and the survivors shift left.
-# c. **Flags, then impute.** Compute `flags = nan_inf_indicator(x)` (exercise 1.1) *before* touching the values,
-#    then replace every non-finite entry by the mean of the *finite train* values of its column
-#    (`mean_over_finite_train`, given below).
-# d. **Standardise.** Subtract the train mean, divide by the train standard deviation (unbiased: `correction=1`;
-#    undefined for a single train row, use 1 there). A column with std 0 gets divisor 1. Then add
-#    `torch.finfo(dtype).eps` to the divisor, exactly as the official code does.
-# e. **Rescale by `sqrt(F / used)`.** After step b a group may hold only 1 live column out of 2. Its token would then carry half
-#    the energy of a full group. Multiply each group by `sqrt(F / used)` (with `used` = number of columns that are
-#    non-constant *now*, clamped to at least 1), and zero out columns that are constant.
+# Both take `x` with the rows first, `(R, ...)`, and reduce over axis 0 only, so the axes that follow (datasets, feature
+# groups) never mix. You will reuse `impute` for the labels in 1.3.
 #
-# The output has shape `(R, B, G, 2F)`: per feature group, the `F` standardised values followed by their `F` flags. Every statistic
-# is taken over the row axis only, so the `B` datasets and `G` groups never mix.
-#
-# *Why standardise on train rows only?* The test rows are supposed to be unseen. Using their mean or variance
-# would leak them into every train token, break the independence of test rows (1.6), and make predictions depend on
-# what else is in the query batch.
+# *Why train rows only?* The test rows are supposed to be unseen. Using their mean or variance would leak them into every
+# train token, break the independence of test rows (1.6), and make predictions depend on what else is in the query batch.
 #
 # *Failure modes:* (1) computing the flags *after* imputation (they would all be zero); (2) using the test rows in the mean
-# or std; (3) forgetting that `std` of one value is NaN; (4) standardising an all-constant column
-# by 0 and producing NaN.
+# or std; (3) `std` of a single value is NaN; (4) dividing a constant column by 0 and producing NaN.
+
+# %%
+def impute(x: Float[Tensor, "R ..."], n_train: int) -> tuple[Float[Tensor, "R ..."], Float[Tensor, "R ..."]]:
+    """Replace NaN/inf by the column's mean over its finite TRAIN values. Also returns the flags, taken before."""
+    # TODO: flags first; then the per-column mean of the finite train values; then replace the non-finite cells by it
+    raise NotImplementedError("1.2: implement impute")
+
+
+def standardise(x: Float[Tensor, "R ..."], n_train: int) -> Float[Tensor, "R ..."]:
+    """Zero mean, unit (unbiased) std per column, both measured on the TRAIN rows only."""
+    # TODO: train mean and unbiased train std over axis 0 (std = 1 where it is 0, or when n_train == 1)
+    # TODO: return (x - mean) / (std + torch.finfo(x.dtype).eps)
+    raise NotImplementedError("1.2: implement standardise")
+
+
+tests.test_impute(impute)
+tests.test_standardise(standardise)
+
+# %% [markdown]
+# **Hint 1:** `impute` is a masked mean: with `finite = torch.isfinite(train)`, sum `torch.where(finite, train, 0)` over axis 0 and divide by
+# `finite.sum(0)` (clamped to at least 1). `torch.where(torch.isfinite(x), x, mean)` then broadcasts `mean` (shape `x.shape[1:]`)
+# over the rows.
+
+# %% [markdown]
+# **Hint 2:** In `standardise`, check `n_train > 1` *before* calling `.std(0)` (which would return NaN for one row), and
+# `std.masked_fill(std == 0, 1)` replaces the zero stds.
+
+# %% [markdown]
+# ### The rest of the feature encoder (given)
+#
+# What remains is TabPFN-specific bookkeeping rather than an idea to rediscover, so it is given. Read it once:
+#
+# - `group_features` zero-pads the column count to a multiple of `F` and cuts the columns into **groups of `F = 2`**; each group
+#   becomes one token, so a 20-column table has 10 feature tokens per row, not 20. Inside a group, a column that is constant over
+#   *all* rows carries no information: it is zeroed and the live column moves to the front.
+# - `rescale_groups`: a group with one live column out of two would carry half the energy of a full one, so it is multiplied
+#   by `sqrt(F / used)`.
+# - `encode_features` chains them with *your* two functions and returns `(R, B, G, 2F)`: per group, the `F` standardised
+#   values, then their `F` flags.
+#
+# The test runs the whole pipeline, built on your `impute` and `standardise`, against the reference on awkward tables
+# (NaN, inf, constant and train-constant columns, odd column counts, a single train row).
 
 # %%
 def nonconstant_mask(x: Float[Tensor, "R ..."]) -> Bool[Tensor, "..."]:
     """True where a column is NOT constant over all rows (train + test)."""
-    return (x[1:] == x[0]).sum(0) != (x.shape[0] - 1)
+    return ~(x[1:] == x[0]).all(0)
 
 
-def mean_over_finite_train(x: Float[Tensor, "R ..."], n_train: int) -> Float[Tensor, "..."]:
-    """Per-column mean of the finite training values (used to impute NaN/inf)."""
-    xt = x[:n_train]
-    ok = torch.isfinite(xt)
-    return torch.where(ok, xt, 0).sum(0) / ok.sum(0).clamp(min=1)
+def group_features(x_RBC: Float[Tensor, "R B C"], F: int) -> Float[Tensor, "R B G F"]:
+    """GIVEN (official detail): zero-pad C to a multiple of F, cut into groups of F, and inside each group
+    move the non-constant columns to the front and zero the constant ones."""
+    x = Fn.pad(x_RBC, (0, -x_RBC.shape[-1] % F))
+    x = einops.rearrange(x, "r b (g f) -> r b g f", f=F)
+    keep = nonconstant_mask(x)  # (B, G, F)
+    order = torch.argsort((~keep).to(torch.int8), dim=-1, stable=True)  # non-constant first
+    x = torch.gather(x, -1, order[None].expand_as(x))
+    slot_used = torch.arange(F, device=x.device) < keep.sum(-1, keepdim=True)  # the first n_keep slots
+    return torch.where(slot_used, x, 0.0)
+
+
+def rescale_groups(x: Float[Tensor, "R B G F"], F: int) -> Float[Tensor, "R B G F"]:
+    """GIVEN (official detail): scale a group with `used` live columns by sqrt(F / used); zero constant columns."""
+    keep = nonconstant_mask(x)
+    used = keep.sum(-1, keepdim=True).clamp(min=1)
+    return torch.where(keep, x * torch.sqrt(F / used), 0.0)
 
 
 def encode_features(x_RBC: Float[Tensor, "R B C"], n_train: int, F: int) -> Float[Tensor, "R B G twoF"]:
-    """Raw table -> one vector of [F standardised values, F NaN/inf flags] per (row, dataset, feature group).
-
-    Args:
-        x_RBC: all rows of B tables, the n_train train rows first.
-        n_train: number of train rows; every statistic is computed on these only.
-        F: features per group (2 in TabPFN v2).
-
-    Returns:
-        For each of the G = ceil(C / F) feature groups: F standardised values, then their F NaN/inf flags.
-    """
-    C = x_RBC.shape[-1]
-    x = Fn.pad(x_RBC, (0, -C % F))  # a) pad with zero columns
-    x = einops.rearrange(x, "r b (g f) -> r b g f", f=F)
-
-    keep = nonconstant_mask(x)  # b) (B, G, F)
-    order = torch.argsort((~keep).to(torch.int8), dim=-1, stable=True)  # non-constant first
-    x = torch.gather(x, -1, order[None].expand_as(x))
-    n_keep = keep.sum(-1, keepdim=True)  # (B, G, 1)
-    slot_used = torch.arange(F, device=x.device) < n_keep  # first n_keep slots
-    x = torch.where(slot_used[None], x, torch.zeros_like(x))
-    # TODO c) flags = nan_inf_indicator(x); impute non-finite entries with mean_over_finite_train(x, n_train)
-    # TODO d) standardise with the train mean / unbiased train std (std == 0 -> 1, n_train == 1 -> std 1), add eps
-    # TODO e) recompute the non-constant mask, rescale by sqrt(F / used), zero the constant columns
-    # TODO finally: return torch.cat([x, flags], -1)
-    raise NotImplementedError("1.2: implement steps c-e of encode_features")
+    """GIVEN: raw table -> [F standardised values, F NaN/inf flags] per (row, dataset, feature group)."""
+    x = group_features(x_RBC, F)
+    x, flags = impute(x, n_train)
+    x = rescale_groups(standardise(x, n_train), F)
+    return torch.cat([x, flags], -1)
 
 
 tests.test_encode_features(encode_features)
-
-# %% [markdown]
-# **Hint 1:** Step c: `flags = nan_inf_indicator(x)` first, then `mu = mean_over_finite_train(x, n_train)` has shape `(B, G, F)`;
-# `torch.where(torch.isfinite(x), x, mu.expand_as(x))` imputes. Remember `x` is `(R, B, G, F)` so statistics over the
-# train rows are `x[:n_train].mean(0)`.
-
-# %% [markdown]
-# **Hint 2:** Step d: `s = x[:n_train].std(0, correction=1)` (guard `n_train > 1`), replace zeros with ones, then
-# `(x - m) / (s + torch.finfo(s.dtype).eps)`. Step e: `keep2 = nonconstant_mask(x)` on the standardised values;
-# `used = keep2.sum(-1, keepdim=True).clamp(min=1)`; multiply by `torch.sqrt(F / used)` and zero where `~keep2[None]`.
 
 # %% [markdown]
 # ## 1.3 `encode_targets`: the label column, with test labels hidden
@@ -254,7 +265,7 @@ tests.test_encode_features(encode_features)
 #
 # The label becomes one extra token per row. Train rows show their label; **test rows must not**, because the whole point is to predict it. The
 # trick is that test rows use the same code path as missing values: `y` is padded with NaN for the `R - N` test rows, run
-# through the same flag + impute machinery, and the model sees a flag of `-2` ("missing") with the
+# through your `impute` from 1.2, and the model sees a flag of `-2` ("missing") with the
 # train-mean value as a filler. So *missing label* is a first-class input the network learned to treat
 # as "predict me".
 #
@@ -280,17 +291,22 @@ def encode_targets(y_NB: Float[Tensor, "N B"], R: int, is_classification: bool) 
     For classification the labels are re-indexed to 0..K-1 by rank among the train labels.
     """
     N, B = y_NB.shape
-    # TODO: pad y with NaN rows to length R and add a trailing dim -> (R, B, 1)
-    # TODO: flags, impute with the train mean (same helpers as 1.2)
-    # TODO: if is_classification: per dataset b, replace values by their rank among the unique TRAIN labels
+    # TODO: pad y_NB with R - N rows of NaN (the test labels are "missing"), then impute (1.2)
+    # TODO: if is_classification: per dataset b, replace every value by its rank among the unique TRAIN labels
+    # TODO: return (R, B, 2): [value, flag] per row
     raise NotImplementedError("1.3: implement encode_targets")
 
 
 tests.test_encode_targets(encode_targets)
 
 # %% [markdown]
-# **Hint:** Rank among the train labels: with `u = torch.unique(y[:N, b])` (sorted), the new id of a value `v` is the number of
-# entries of `u` that are strictly smaller: `(v[..., None] > u).sum(-1)`. Mind the shape of `y[:, b]`, which is `(R, 1)`.
+# **Hint 1:** `Fn.pad(y_NB, (0, 0, 0, R - N), value=float("nan"))` appends `R - N` NaN rows (pad tuples list the *last* axis first);
+# `torch.cat` with a `torch.full` block works too. Then `y, flags = impute(y, N)`.
+
+# %% [markdown]
+# **Hint 2:** `torch.unique` returns the train labels sorted, `u`. The rank of a value `v` is the position where it would be inserted
+# into `u`: `torch.searchsorted(u, v)`. Loop over the datasets (each has its own label set), and finish with
+# `torch.stack([y, flags], -1)` to get `(R, B, 2)`.
 
 # %% [markdown]
 # ## 1.4 `attend`: plain attention, with a shared key/value head
@@ -356,10 +372,10 @@ tests.test_attend(MultiHeadAttention)
 # >
 # > You should spend up to ~10 minutes on this exercise.
 #
-# Step 1 of every block. Fix a single row. It has `G` feature tokens and one label token (`C = G + 1` tokens in total). Every
+# Step 1 of every block. Fix a single row. It has `G` feature tokens and one label token (`T = G + 1` tokens in total). Every
 # token attends to every other token **in that row**, so the features can combine (this feature pair interacts with
 # that one) and the label token (train rows) can read the features. A row never looks at other rows here, so rows
-# are independent and we fold them into the batch dimension: input `(B*R, C, E)`.
+# are independent and we fold them into the batch dimension: input `(B*R, T, E)`.
 #
 # Implement `forward`: project to q, k, v with `Wq, Wk, Wv`, split into heads (`self.split`), call `self.attend`, project with `Wo`.
 #
@@ -372,7 +388,7 @@ class FeatureAttention(MultiHeadAttention):
     """Step 1 of a block: within ONE row, every column-token attends to every other
     (including the label token). Rows are independent -> rows go into the batch dim."""
 
-    def forward(self, x: Float[Tensor, "batch C E"]) -> Float[Tensor, "batch C E"]:
+    def forward(self, x: Float[Tensor, "batch T E"]) -> Float[Tensor, "batch T E"]:
         """`batch` = B*R: every row of every table, each attended over independently."""
         # TODO: q, k, v = split(Wq(x)), split(Wk(x)), split(Wv(x)); out = Wo(attend(q, k, v))
         raise NotImplementedError("1.5: implement FeatureAttention.forward")
@@ -381,7 +397,7 @@ class FeatureAttention(MultiHeadAttention):
 tests.test_feature_attention(FeatureAttention)
 
 # %% [markdown]
-# **Hint:** Three linear projections, each followed by `self.split` (to `(batch, C, H, D)`), then `self.attend(q, k, v)` and finally
+# **Hint:** Three linear projections, each followed by `self.split` (to `(batch, T, H, D)`), then `self.attend(q, k, v)` and finally
 # `self.Wo` on the concatenated heads.
 
 # %% [markdown]
@@ -417,7 +433,7 @@ tests.test_feature_attention(FeatureAttention)
 # then change how the train labels are represented: leakage in the other direction); (3) using only head 0 for the test *queries* too,
 # instead of all `H` query heads reading the one shared K/V head; (4) an off-by-one at the train/test boundary (`N`).
 #
-# Input `x` is `(B*C, R, E)` (columns folded into the batch dimension), `N` is the number of train rows. Return `(B*C, R, E)`.
+# Input `x` is `(B*T, R, E)` (token columns folded into the batch dimension), `N` is the number of train rows. Return `(B*T, R, E)`.
 
 # %%
 class ItemAttention(MultiHeadAttention):
@@ -431,7 +447,7 @@ class ItemAttention(MultiHeadAttention):
     """
 
     def forward(self, x: Float[Tensor, "batch R E"], N: int) -> Float[Tensor, "batch R E"]:
-        """`batch` = B*C: every column of every table; the first N of the R rows are train rows."""
+        """`batch` = B*T: every token column of every table; the first N of the R rows are train rows."""
         # TODO: q from ALL rows; k, v from the first N rows only
         # TODO: train queries attend to all heads of k, v; test queries to head 0 of k, v only
         # TODO: concatenate train and test outputs along the row dim, then Wo
@@ -464,9 +480,9 @@ tests.test_item_attention(ItemAttention)
 # h = LN3(h + MLP(h))                   # per token
 # ```
 #
-# The block's input is the grid `x: (B, R, C, E)`. The attentions want different folded layouts, so you have to **reshape**
-# between them: `(B*R, C, E)` for feature attention (rows into the batch), then `(B*C, R, E)` for item attention (columns into the batch),
-# then back to `(B, R, C, E)`. The reshapes are the whole difficulty: if you swap `R` and `C` somewhere
+# The block's input is the grid `x: (B, R, T, E)`. The attentions want different folded layouts, so you have to **reshape**
+# between them: `(B*R, T, E)` for feature attention (rows into the batch), then `(B*T, R, E)` for item attention (columns into the batch),
+# then back to `(B, R, T, E)`. The reshapes are the whole difficulty: if you swap `R` and `T` somewhere
 # the shapes still fit and the numbers are silently wrong, which is exactly what the float64 comparison catches.
 #
 # `__init__` is given. Look at it: **LayerNorms have no learnable parameters**, there are **no biases** inside the block,
@@ -491,10 +507,10 @@ class Block(nn.Module):
             nn.init.zeros_(att.Wo.weight)
         nn.init.zeros_(self.mlp[2].weight)
 
-    def forward(self, x: Float[Tensor, "B R C E"], N: int) -> Float[Tensor, "B R C E"]:
+    def forward(self, x: Float[Tensor, "B R T E"], N: int) -> Float[Tensor, "B R T E"]:
         B = x.shape[0]
-        # TODO: feature attention with rows folded into the batch, (B*R, C, E); residual, ln1; unfold
-        # TODO: item attention with COLUMNS folded into the batch, (B*C, R, E); residual, ln2; unfold
+        # TODO: feature attention with rows folded into the batch, (B*R, T, E); residual, ln1; unfold
+        # TODO: item attention with token COLUMNS folded into the batch, (B*T, R, E); residual, ln2; unfold
         # TODO: MLP on every token, residual, ln3
         raise NotImplementedError("1.7: implement Block.forward")
 
@@ -502,12 +518,12 @@ class Block(nn.Module):
 tests.test_block(Block)
 
 # %% [markdown]
-# **Hint 1:** `einops.rearrange` names every axis, so folding is `rearrange(x, "b r c e -> (b r) c e")` for feature attention and
-# `rearrange(x, "b r c e -> (b c) r e")` for item attention. Unfolding is the same pattern reversed, with `b=B` to tell einops how to split.
+# **Hint 1:** `einops.rearrange` names every axis, so folding is `rearrange(x, "b r t e -> (b r) t e")` for feature attention and
+# `rearrange(x, "b r t e -> (b t) r e")` for item attention. Unfolding is the same pattern reversed, with `b=B` to tell einops how to split.
 
 # %% [markdown]
-# **Hint 2:** With plain torch the trap is the unfolding after item attention: `.reshape(B, C, R, E).transpose(1, 2)` is right, a direct
-# `.reshape(B, R, C, E)` silently mixes rows and columns. einops can't make that mistake: the pattern says where each axis goes.
+# **Hint 2:** With plain torch the trap is the unfolding after item attention: `.reshape(B, T, R, E).transpose(1, 2)` is right, a direct
+# `.reshape(B, R, T, E)` silently mixes rows and columns. einops can't make that mistake: the pattern says where each axis goes.
 # The MLP and `ln3` act on the last axis, so they need no folding.
 
 # %% [markdown]
@@ -528,18 +544,22 @@ tests.test_block(Block)
 # columns (a learned table of 85 position embeddings could not extend to column 86). The fixed seed is essential:
 # a *different* random vector at inference than in training would make the weights meaningless.
 #
-# **`forward(x_RBC, y_NB)`** returns logits for the test rows `(M, B, n_out)`:
+# **`embed(x_RBC, y_NB)`** builds the token grid `(B, R, T, E)`, with `T = G + 1`:
 #
-# 1. `encode_features` -> `(R, B, G, 2F)`; embed with `x_embed` and move the dataset axis first -> `(B, R, G, E)`,
-#    add `column_identity` (broadcast over `B` and `R`; `G` is `xe.shape[2]`).
-# 2. `encode_targets` -> `(R, B, 2)`; embed with `y_embed` into a `(B, R, 1, E)` token column.
-# 3. Concatenate the label column **last** along the column axis -> `(B, R, G+1, E)`, run the blocks.
-# 4. Decode: take the **label-column token of each test row**, `h[:, N:, -1]`, through `head`; return `(M, B, n_out)`.
+# 1. `encode_features` -> `x_embed` -> `(R, B, G, E)`; add `column_identity` (it is `(G, E)`, so it broadcasts over rows and datasets).
+# 2. `encode_targets` -> `y_embed` -> `(R, B, E)`; add an axis to make it one token column, `(R, B, 1, E)`.
+# 3. Concatenate with the label column **last**, then move the dataset axis first: `(B, R, T, E)`.
+#
+# **`forward(x_RBC, y_NB)`**: `embed`, run the blocks, and decode the **label token of each test row**, `h[:, N:, -1]`, with `head`.
+# Return `(M, B, n_out)`. Keeping `embed` separate from `forward` lets you look at the grid before and after any block (1.10b does).
+#
+# The model's input and output keep the official `(rows, datasets, ...)` order, so it is a drop-in for the released code;
+# the blocks inside work dataset-first.
 #
 # *Failure mode:* the label column goes **last** (the decoder reads `h[:, N:, -1]`). Put it first and the shapes still fit, but the head
 # decodes a feature token: the test catches it.
 #
-# `load_official_checkpoint` is a thin wrapper around the function you write in 1.9; leave it as is.
+# `load_official_checkpoint` calls the loader given in 1.9; leave it as is.
 
 # %%
 class TabPFNFromScratch(nn.Module):
@@ -562,17 +582,23 @@ class TabPFNFromScratch(nn.Module):
         #       (drawn on CPU, THEN moved to `device`), return self.col_embed(r)
         raise NotImplementedError("1.8: implement column_identity")
 
-    def forward(self, x_RBC: Float[Tensor, "R B C"], y_NB: Float[Tensor, "N B"]) -> Float[Tensor, "M B n_out"]:
-        """Logits for the M = R - N test rows.
+    def embed(self, x_RBC: Float[Tensor, "R B C"], y_NB: Float[Tensor, "N B"]) -> Float[Tensor, "B R T E"]:
+        """The token grid: G feature tokens (+ column identity) and the label token LAST, per row.
 
         Args:
             x_RBC: all rows of B tables, the N train rows first.
             y_NB: the train labels.
         """
-        R = x_RBC.shape[0]
+        R, N = x_RBC.shape[0], y_NB.shape[0]
+        # TODO: feature tokens: x_embed(encode_features(...)) + column_identity -> (R, B, G, E)
+        # TODO: label tokens: y_embed(encode_targets(...)) with an extra token axis -> (R, B, 1, E)
+        # TODO: concatenate (label LAST) and move the dataset axis first -> (B, R, T, E)
+        raise NotImplementedError("1.8: implement TabPFNFromScratch.embed")
+
+    def forward(self, x_RBC: Float[Tensor, "R B C"], y_NB: Float[Tensor, "N B"]) -> Float[Tensor, "M B n_out"]:
+        """Logits for the M = R - N test rows: embed, run the blocks, decode the test rows' label tokens."""
         N = y_NB.shape[0]
-        # TODO: encode_features -> x_embed -> (B, R, G, E) + column_identity; encode_targets -> y_embed -> (B, R, 1, E)
-        # TODO: concatenate (label column LAST), run self.blocks with N, decode test rows' label tokens with self.head
+        # TODO: h = self.embed(...); every block with N; self.head on the test rows' label tokens; return (M, B, n_out)
         raise NotImplementedError("1.8: implement TabPFNFromScratch.forward")
 
     def load_official_checkpoint(self, state_dict: dict[str, Tensor]) -> "TabPFNFromScratch":
@@ -583,12 +609,13 @@ class TabPFNFromScratch(nn.Module):
 tests.test_model(TabPFNFromScratch)
 
 # %% [markdown]
-# **Hint 1:** `self.x_embed(xe)` is `(R, B, G, E)`: `einops.rearrange(..., "r b g e -> b r g e")` puts the dataset axis first. `column_identity`
-# returns `(G, E)`, which broadcasts over `B` and `R`. For the labels, `"r b e -> b r 1 e"` gives the extra token column.
+# **Hint 1:** `self.x_embed(encode_features(...))` is `(R, B, G, E)` and `column_identity(G, ...)` is `(G, E)`: just add them.
+# `self.y_embed(encode_targets(...))[:, :, None]` is `(R, B, 1, E)`. `torch.cat` on axis 2, then
+# `einops.rearrange(h, "r b t e -> b r t e")`.
 
 # %% [markdown]
-# **Hint 2:** `h = torch.cat([tok_x, tok_y], 2)`, then `for blk in self.blocks: h = blk(h, N)`. The label token is the last column,
-# `h[:, N:, -1]` has shape `(B, M, E)`; `self.head` maps it to `(B, M, n_out)`, and the function must return `(M, B, n_out)` (`"b m o -> m b o"`).
+# **Hint 2:** In `forward`, `h[:, N:, -1]` is `(B, M, E)`; `self.head` maps it to `(B, M, n_out)`, and the function must return
+# `(M, B, n_out)`: `"b m o -> m b o"`.
 
 # %% [markdown]
 # ## 1.9 Loading the released weights and checking against the official model
@@ -608,12 +635,11 @@ tests.test_model(TabPFNFromScratch)
 # (Head `h` of the official `q` is `einsum("... e, h d e -> ... h d", x, w_qkv[0])`; the output projection is
 # `einsum("... h d, h d e -> ... e", heads, w_out)`.) Write the two small conversions:
 #
-# - `split_qkv(w_qkv, H, D) -> (Wq, Wk, Wv)`
-# - `fold_w_out(w_out, H, D) -> Wo`
+# - `split_qkv(w_qkv) -> (Wq, Wk, Wv)`
+# - `fold_w_out(w_out) -> Wo`
 #
-# The renaming of all the *other* keys (`transformer_encoder.layers.3.mlp.linear1.weight` -> `blocks.3.mlp.0.weight` and so on) is given in
-# `load_official_checkpoint`. Read it: it is a good map of what is in the file. Note the `criterion.*` keys (the regression bar-distribution
-# parameters, Part 5) are skipped, and `strict=True` guarantees that every one of our parameters was set exactly once.
+# The renaming of all the *other* keys (`transformer_encoder.layers.3.mlp.linear1.weight` -> `blocks.3.mlp.0.weight` and so on) is given
+# just below, in `load_official_checkpoint`.
 #
 # Then the real test: the **final check of the whole part**. We load the official classifier weights into *your* model, load the same
 # weights into **Prior Labs' own `TabPFNV2` module**, and compare logits on awkward tables (NaN, +inf, -inf, a constant column, odd column counts, batches) in float64. They must agree to `1e-9`.
@@ -623,22 +649,36 @@ tests.test_model(TabPFNFromScratch)
 
 # %%
 def split_qkv(
-    w_qkv: Float[Tensor, "3 H D E"], H: int, D: int
+    w_qkv: Float[Tensor, "3 H D E"],
 ) -> tuple[Float[Tensor, "E E"], Float[Tensor, "E E"], Float[Tensor, "E E"]]:
     """The fused official Q/K/V weight -> Wq, Wk, Wv in nn.Linear layout (out_features, in_features)."""
     # TODO: take w_qkv[0], w_qkv[1], w_qkv[2] and merge the (H, D) axes into one
     raise NotImplementedError("1.9: implement split_qkv")
 
 
-def fold_w_out(w_out: Float[Tensor, "H D E"], H: int, D: int) -> Float[Tensor, "E E"]:
+def fold_w_out(w_out: Float[Tensor, "H D E"]) -> Float[Tensor, "E E"]:
     """The official output projection -> Wo in nn.Linear layout (out_features=E, in_features=H*D)."""
     # TODO: merge (H, D) into one axis, then transpose
     raise NotImplementedError("1.9: implement fold_w_out")
 
 
+tests.test_split_qkv(split_qkv)
+tests.test_fold_w_out(fold_w_out)
+
+# %% [markdown]
+# **Hint 1:** `w_qkv[j]` is `(H, D, E)` for `j` = 0, 1, 2 (q, k, v). `nn.Linear(E, E).weight` is `(out, in) = (H*D, E)`, and head `h` owns rows `h*D .. (h+1)*D`, so merging `(H, D)` into one axis is right: `einops.rearrange(w_qkv, "three h d e -> three (h d) e")`, then unpack the three.
+
+# %% [markdown]
+# **Hint 2:** For `w_out` of shape `(H, D, E)`: the input of `Wo` is the concatenated heads `(H*D)` and the output is `E`, so the `nn.Linear` weight is `(E, H*D)`: `einops.rearrange(w_out, "h d e -> e (h d)")` merges and transposes in one step.
+
+# %% [markdown]
+# **The key renaming (given).** Read it once: it is a map of what is in the checkpoint file. The `criterion.*` keys (the regression
+# bar-distribution parameters, Part 5) are skipped, and `strict=True` guarantees that every one of our parameters was set exactly once.
+
+# %%
 def load_official_checkpoint(model: nn.Module, state_dict: dict[str, Tensor]) -> nn.Module:
     """GIVEN: key-name mapping from Prior Labs' checkpoint to our module names."""
-    sd, H, D = {}, model.cfg.nhead, model.cfg.emsize // model.cfg.nhead
+    sd = {}
     for k, v in state_dict.items():
         if k.startswith("criterion."):
             continue
@@ -661,24 +701,14 @@ def load_official_checkpoint(model: nn.Module, state_dict: dict[str, Tensor]) ->
             else:
                 name = "feat_attn" if "between_features" in rest else "item_attn"
                 if rest.endswith("_w_qkv"):
-                    for w, mat in zip("qkv", split_qkv(v, H, D), strict=True):
+                    for w, mat in zip("qkv", split_qkv(v), strict=True):
                         sd[f"{pre}{name}.W{w}.weight"] = mat
                 else:
-                    sd[f"{pre}{name}.Wo.weight"] = fold_w_out(v, H, D)
+                    sd[f"{pre}{name}.Wo.weight"] = fold_w_out(v)
         else:
             raise KeyError(f"unexpected key {k}")
     model.load_state_dict(sd, strict=True)
     return model
-
-
-tests.test_split_qkv(split_qkv)
-tests.test_fold_w_out(fold_w_out)
-
-# %% [markdown]
-# **Hint 1:** `w_qkv[j]` is `(H, D, E)` for `j` = 0, 1, 2 (q, k, v). `nn.Linear(E, E).weight` is `(out, in) = (H*D, E)`, and head `h` owns rows `h*D .. (h+1)*D`, so merging `(H, D)` into one axis is right: `einops.rearrange(w_qkv, "three h d e -> three (h d) e")`, then unpack the three.
-
-# %% [markdown]
-# **Hint 2:** For `w_out` of shape `(H, D, E)`: the input of `Wo` is the concatenated heads `(H*D)` and the output is `E`, so the `nn.Linear` weight is `(E, H*D)`: `einops.rearrange(w_out, "h d e -> e (h d)")` merges and transposes in one step.
 
 # %% [markdown]
 # **The final check:** your whole model against Prior Labs' official module, in float64 on CPU.
@@ -740,22 +770,6 @@ print(f"  12 blocks hold {100 * 12 * per_block / total:.1f}% of all parameters")
 # Where would you put the jump? (For reference, always predicting the majority class scores ~0.63.)
 
 # %%
-def hidden_states(
-    model: TabPFNFromScratch, x_RBC: Float[Tensor, "R B C"], y_NB: Float[Tensor, "N B"]
-) -> list[Float[Tensor, "B R G+1 E"]]:
-    """GIVEN: the token grid after the embeddings and after each block, built from YOUR functions (same steps as forward)."""
-    R = x_RBC.shape[0]
-    N = y_NB.shape[0]
-    xe = encode_features(x_RBC, N, model.cfg.features_per_group)
-    tok_x = einops.rearrange(model.x_embed(xe), "r b g e -> b r g e")
-    tok_x = tok_x + model.column_identity(xe.shape[2], x_RBC.device, x_RBC.dtype)
-    tok_y = einops.rearrange(model.y_embed(encode_targets(y_NB, R, model.cfg.is_classification)), "r b e -> b r 1 e")
-    states = [torch.cat([tok_x, tok_y], dim=2)]
-    for block in model.blocks:
-        states.append(block(states[-1], N))
-    return states
-
-
 course.set_seed(SEED)
 X, Y = load_breast_cancer(return_X_y=True)
 Xtr, Xte, ytr, yte = train_test_split(X, Y, train_size=400, random_state=0, stratify=Y)
@@ -767,7 +781,9 @@ print(
     f"majority-class rate on test {max(yte.mean(), 1 - yte.mean()):.3f}"
 )
 
-states = hidden_states(ours, x_RBC, y_NB)
+states = [ours.embed(x_RBC, y_NB)]  # the token grid after the embeddings, then after each block
+for block in ours.blocks:
+    states.append(block(states[-1], N))
 print(
     f"token grid after the embeddings: {tuple(states[0].shape)} = (datasets, rows, {states[0].shape[2] - 1} feature groups + 1 label, width)"
 )
