@@ -24,6 +24,7 @@ from __future__ import annotations
 import numpy as np
 import torch
 
+
 # --------------------------------------------------------------------------------------
 # Step 0. Dataset-level knobs. Each dataset draws its OWN knobs, so the prior is a
 # mixture over many kinds of data (this is the "Bayesian ensemble over hyperparameters").
@@ -122,6 +123,13 @@ EDGE_MAKERS = [make_nn_edge, make_tree_edge, make_discretise_edge]
 # --------------------------------------------------------------------------------------
 # Step 3. Root noise
 # --------------------------------------------------------------------------------------
+def mix_prototypes(rng, eps, protos, temp):
+    """Non-i.i.d. rows: each row is a Dirichlet(temp) convex mixture of the prototype rows, plus a little noise.
+    Small temp -> each row is close to ONE prototype (clusters); large temp -> all rows near the prototypes' mean."""
+    weights = rng.dirichlet(np.full(len(protos), temp), size=len(eps))
+    return weights @ protos + 0.1 * rng.normal(0, 1, eps.shape)
+
+
 def sample_root_noise(rng, n, d, non_iid):
     if rng.random() < 0.5:
         eps = rng.normal(0, 1, (n, d))
@@ -132,8 +140,7 @@ def sample_root_noise(rng, n, d, non_iid):
         M = int(rng.integers(2, 12))
         protos = eps[rng.choice(n, M, replace=False)]
         temp = np.exp(rng.uniform(np.log(0.05), np.log(5)))   # small temp -> each row ~ one prototype
-        weights = rng.dirichlet(np.full(M, temp), size=n)
-        eps = weights @ protos + 0.1 * rng.normal(0, 1, (n, d))
+        eps = mix_prototypes(rng, eps, protos, temp)
     return eps
 
 
@@ -159,6 +166,66 @@ def standardise(v):
 
 
 # --------------------------------------------------------------------------------------
+# Steps 3-5 and the classification target, as separate functions (so each can be an exercise)
+# --------------------------------------------------------------------------------------
+def build_edges(rng, parents, d, edge_kind_p):
+    """One random function per edge (p -> c), drawn from the mix of edge kinds."""
+    edges = {}
+    for c, ps in parents.items():
+        for p in ps:
+            maker = EDGE_MAKERS[rng.choice(3, p=edge_kind_p)]
+            edges[(p, c)] = maker(rng, d)
+    return edges
+
+
+def propagate(rng, parents, edges, n, d, edge_noise, non_iid):
+    """Steps 3+4: noise at the roots, then every other node = sum of its parents' edge functions
+    + noise, in topological order. Every node is standardised. Returns {node: (n, d) array}."""
+    values = {}
+    with np.errstate(all="ignore"):
+        for node in range(len(parents)):
+            if not parents[node]:
+                v = sample_root_noise(rng, n, d, non_iid)
+            else:
+                v = sum(edges[(p, node)][1](values[p]) for p in parents[node])
+                v = v + rng.normal(0, edge_noise, v.shape)
+            values[node] = standardise(np.nan_to_num(v, posinf=0, neginf=0))  # keep scales sane (GUESS; TabICL does similar)
+    return values
+
+
+def read_off(rng, values, nf):
+    """Step 5: each (node, dim) pair is one candidate column. Pick a target cell, then nf feature cells
+    (never the target unless there are too few other cells). Returns X (n, nf), z (n,), target cell, feature cells."""
+    d = values[0].shape[1]
+    cells = [(node, j) for node in values for j in range(d)]
+    tgt = cells[rng.integers(len(cells))]
+    others = [c for c in cells if c != tgt]
+    pick = rng.choice(len(others), nf, replace=len(others) < nf)
+    feat_cells = [others[i] for i in pick]
+    X = np.stack([values[nd][:, j] for nd, j in feat_cells], 1)
+    z = values[tgt[0]][:, tgt[1]]
+    return X, z, tgt, feat_cells
+
+
+def classification_target(rng, z, K):
+    """Thresholds at random quantiles of the target node (TabPFN v1 style); then randomly permute
+    class ids so class 0 is not always "smallest". Returns integer ids 0..K'-1 (K' <= K)."""
+    cuts = np.quantile(z, np.sort(rng.uniform(0.05, 0.95, K - 1)))
+    y = np.digitize(z, cuts)
+    y = rng.permutation(K)[y]
+    _, y = np.unique(y, return_inverse=True)
+    return y
+
+
+def is_degenerate(y, task, n_classes=None):
+    """Rejection rule: degenerate tasks teach nothing."""
+    if task == "classification":
+        counts = np.bincount(y)
+        return len(counts) < 2 or counts.min() < 2 or bool(n_classes and len(counts) != n_classes)
+    return bool(np.std(y) < 1e-6)
+
+
+# --------------------------------------------------------------------------------------
 # One dataset
 # --------------------------------------------------------------------------------------
 def sample_dataset(rng, n_rows=512, n_features=None, task=None, max_classes=10,
@@ -172,41 +239,17 @@ def sample_dataset(rng, n_rows=512, n_features=None, task=None, max_classes=10,
         # 1. graph
         parents = sample_gnr_dag(rng, k["n_nodes"], k["redirect_p"], k["extra_edge_p"])
         # 2. edges
-        edges = {}
-        for c, ps in parents.items():
-            for p in ps:
-                maker = EDGE_MAKERS[rng.choice(3, p=k["edge_kind_p"])]
-                edges[(p, c)] = maker(rng, d)
+        edges = build_edges(rng, parents, d, k["edge_kind_p"])
         # 3 + 4. noise at roots, then propagate in topological order
-        values = {}
-        with np.errstate(all="ignore"):
-            for node in range(k["n_nodes"]):
-                if not parents[node]:
-                    v = sample_root_noise(rng, n, d, k["non_iid"])
-                else:
-                    v = sum(edges[(p, node)][1](values[p]) for p in parents[node])
-                    v = v + rng.normal(0, k["edge_noise"], v.shape)
-                values[node] = standardise(np.nan_to_num(v, posinf=0, neginf=0))  # keep scales sane (GUESS; TabICL does similar)
+        values = propagate(rng, parents, edges, n, d, k["edge_noise"], k["non_iid"])
 
-        # 5. read off: each (node, dim) pair is one candidate column
-        cells = [(node, j) for node in values for j in range(d)]
-        tgt = cells[rng.integers(len(cells))]
-        others = [c for c in cells if c != tgt]
-        pick = rng.choice(len(others), nf, replace=len(others) < nf)
-        feat_cells = [others[i] for i in pick]
-        X = np.stack([values[nd][:, j] for nd, j in feat_cells], 1)
-        z = values[tgt[0]][:, tgt[1]]
+        # 5. read off features and target
+        X, z, tgt, feat_cells = read_off(rng, values, nf)
 
         if k["task"] == "regression":
             y = z.astype(float)
         else:
-            K = n_classes or int(rng.integers(2, max_classes + 1))
-            # Thresholds at random quantiles of the target node (TabPFN v1 style); then
-            # randomly permute class ids so class 0 is not always "smallest".
-            cuts = np.quantile(z, np.sort(rng.uniform(0.05, 0.95, K - 1)))
-            y = np.digitize(z, cuts)
-            y = rng.permutation(K)[y]
-            _, y = np.unique(y, return_inverse=True)
+            y = classification_target(rng, z, n_classes or int(rng.integers(2, max_classes + 1)))
 
         # 6. post-process features
         for j in range(nf):
@@ -219,13 +262,7 @@ def sample_dataset(rng, n_rows=512, n_features=None, task=None, max_classes=10,
             X[rng.random(X.shape) < k["missing_rate"]] = np.nan
 
         # rejection: degenerate tasks teach nothing
-        if k["task"] == "classification":
-            counts = np.bincount(y)
-            if len(counts) < 2 or counts.min() < 2:
-                continue
-            if n_classes and len(counts) != n_classes:
-                continue
-        elif np.std(y) < 1e-6:
+        if is_degenerate(y, k["task"], n_classes):
             continue
         trace = dict(knobs=k, parents=parents,
                      edge_kinds={e: name for e, (name, _) in edges.items()},

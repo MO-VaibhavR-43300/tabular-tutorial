@@ -33,6 +33,7 @@ from sklearn.preprocessing import StandardScaler
 
 from tfs.model import Config, TabPFNFromScratch, count_params
 from tfs.prior import get_batch
+from tfs.toy_priors import exact_posterior_predictive, logreg_prior_batch
 from tfs.train import pick_device, train
 
 STEPS_A = int(sys.argv[1]) if len(sys.argv) > 1 else 1500
@@ -47,29 +48,13 @@ print("device:", DEV)
 #   φ = (w, b),  w ~ N(0, 2² I),  b ~ N(0, 1),  x ~ N(0, I),  y ~ Bernoulli(σ(w·x + b))
 
 # %%
-DIM, R = 2, 64
+DIM = 2
 rngA = np.random.default_rng(0)
 
-def logreg_prior_batch(B=64):
-    n_train = int(rngA.integers(2, 40))
-    x = rngA.normal(0, 1, (R, B, DIM))
-    w = rngA.normal(0, 2, (B, DIM)); b = rngA.normal(0, 1, B)
-    p = 1 / (1 + np.exp(-((x * w).sum(-1) + b)))
-    y = (rngA.random((R, B)) < p).astype(np.float32)
-    return torch.tensor(x, dtype=torch.float32), torch.tensor(y), n_train
-
-def exact_posterior_predictive(xtr, ytr, xte, S=200_000, seed=1):
-    """Importance sampling: draw φ from the prior, weight by the likelihood p(D|φ)."""
-    r = np.random.default_rng(seed)
-    w = r.normal(0, 2, (S, DIM)); b = r.normal(0, 1, S)
-    logit_tr = xtr @ w.T + b                                     # (N, S)
-    loglik = (ytr[:, None] * -np.logaddexp(0, -logit_tr) + (1 - ytr[:, None]) * -np.logaddexp(0, logit_tr)).sum(0)
-    wt = np.exp(loglik - loglik.max()); wt /= wt.sum()
-    return (1 / (1 + np.exp(-(xte @ w.T + b)))) @ wt              # (M,)
 
 modelA = TabPFNFromScratch(Config(emsize=64, nlayers=4, nhead=4, n_out=2))
 print(f"Part A model: {count_params(modelA):,} params; training {STEPS_A} steps on the logistic-regression prior")
-train(modelA, logreg_prior_batch, steps=STEPS_A, lr=1e-3, device=DEV, log_every=250)
+train(modelA, lambda: logreg_prior_batch(rngA), steps=STEPS_A, lr=1e-3, device=DEV, log_every=250)
 
 # %%
 rng_eval = np.random.default_rng(123)
@@ -139,8 +124,8 @@ t = time.time()
 histB = train(modelB, lambda: get_batch(rngB, batch_size=32, n_rows=256, max_features=12),
               steps=STEPS_B, lr=5e-4, device=DEV, log_every=max(1, STEPS_B // 10), eval_fn=fmt_eval)
 Path("weights").mkdir(exist_ok=True)
-torch.save({"config": cfgB.__dict__, "state_dict": modelB.state_dict()}, "weights/our_mini_tabpfn.pt")
-print(f"saved weights/our_mini_tabpfn.pt  ({time.time()-t:.0f}s)")
+torch.save({"config": cfgB.__dict__, "state_dict": modelB.state_dict()}, "weights/lesson03_mini_tabpfn.pt")
+print(f"saved weights/lesson03_mini_tabpfn.pt  ({time.time()-t:.0f}s)")
 
 fig, ax = plt.subplots(figsize=(6, 4))
 ax.plot(*zip(*histB)); ax.set_xlabel("step"); ax.set_ylabel("held-out-row cross-entropy (prior data)")

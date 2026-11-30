@@ -1,5 +1,10 @@
-.venv/
 weights/*.ckpt
 weights/*.pt
 external/
 __pycache__/
+.venv/
+.ruff_cache/
+.pytest_cache/
+.ipynb_checkpoints/
+exercises/**/figures/*.tmp.png
+exercises/part*/figures/
